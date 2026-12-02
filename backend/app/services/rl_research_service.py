@@ -7,6 +7,7 @@ MDP with exposure in state, delayed execution and discounted future reward.
 Episodes liquidate at their final close. No market impact or broker fills
 are modeled. Validation segments are strictly later than training prefixes.
 """
+import asyncio
 from datetime import datetime, timezone
 import numpy as np
 from app.cache import clear_cache, ttl_cache
@@ -100,6 +101,9 @@ def evaluate(prices,states):
             "cost_per_turnover_pct":COST,"status":"experimental",
             "methodology":"Chronological expanding-prefix Q-learning, delayed close execution, position-state transitions, explicit turnover costs, non-overlapping validation folds. Additive drawdown is not portfolio equity drawdown."}
 
+def train_and_evaluate(prices,states):
+    return evaluate(prices,states),train(prices,states,len(prices))
+
 async def refresh_rl():
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat()
     written=0;errors={}
@@ -112,8 +116,7 @@ async def refresh_rl():
                 raise ValueError("Insufficient recent completed observations")
             prices=np.asarray([float(b["close"]) for b in bars])
             states=observations(prices)
-            metrics=evaluate(prices,states)
-            q=train(prices,states,len(prices))
+            metrics,q=await asyncio.to_thread(train_and_evaluate,prices,states)
             action=greedy(q,states[-1],0)
             result=db.table("adaptive_model_runs").upsert({
                 "asset":asset,"model_version":MODEL,"run_date":today,"observation_date":bars[-1]["datetime"][:10],

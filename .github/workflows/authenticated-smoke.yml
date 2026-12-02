@@ -8,15 +8,12 @@ permissions:
 
 jobs:
   authenticated-browser:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       BASE_URL: https://macro-intelligence-ai.vercel.app
       BACKEND_URL: https://macro-intelligence-ai-backend.onrender.com
-      TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
-      TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
-      TEST_ADMIN_EMAIL: ${{ secrets.TEST_ADMIN_EMAIL }}
-      TEST_ADMIN_PASSWORD: ${{ secrets.TEST_ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +22,11 @@ jobs:
         with:
           node-version: "22"
       - name: Verify dedicated test credentials are supplied
+        env:
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+          TEST_ADMIN_EMAIL: ${{ secrets.TEST_ADMIN_EMAIL }}
+          TEST_ADMIN_PASSWORD: ${{ secrets.TEST_ADMIN_PASSWORD }}
         run: |
           set -eu
           for key in TEST_USER_EMAIL TEST_USER_PASSWORD TEST_ADMIN_EMAIL TEST_ADMIN_PASSWORD; do
@@ -37,5 +39,10 @@ jobs:
           npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
           npx playwright install --with-deps chromium
       - name: Test real browser authentication and role isolation
+        env:
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+          TEST_ADMIN_EMAIL: ${{ secrets.TEST_ADMIN_EMAIL }}
+          TEST_ADMIN_PASSWORD: ${{ secrets.TEST_ADMIN_PASSWORD }}
         working-directory: frontend
         run: node tests/authenticated-smoke.mjs
