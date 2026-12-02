@@ -8,6 +8,8 @@ from app.services import advanced_ict_service as ict, macro_context_service as m
 
 from app.services import institutional_macro_service as institutional, calibrated_model_service as calibration, ensemble_research_service as ensemble
 
+from app.services import ict_workspace_service as workspace, research_desk_service as desk
+
 router=APIRouter()
 
 class Expectation(BaseModel):
@@ -78,3 +80,20 @@ async def refresh_institutional():
 async def refresh_competition():
     trained=await calibration.refresh_calibrated()
     return {"calibrated":trained,"competition":await ensemble.refresh_ensemble()}
+
+
+@router.get("/workspace")
+async def ict_workspace(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await workspace.get_workspace(asset)
+
+@router.post("/peers/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_peers():
+    return await workspace.refresh_peers()
+
+@router.get("/desk")
+async def research_desk(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await desk.get_desk(asset)
+
+@router.post("/desk/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_desk():
+    return await desk.refresh_desk()

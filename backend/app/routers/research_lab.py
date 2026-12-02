@@ -9,6 +9,8 @@ from app.services import adaptive_model_service as model,paper_portfolio_service
 
 from app.services import rl_research_service as rl, model_evidence_service as evidence
 
+from app.services import strategy_lab_service as strategies
+
 router=APIRouter()
 
 @router.get("/models")
@@ -55,3 +57,23 @@ class RunReport(BaseModel):
 @router.post("/run-report",dependencies=[Depends(verify_refresh_token)])
 async def run_report(payload:RunReport):
     return ops.report_run(**payload.model_dump())
+
+
+@router.get("/strategies")
+async def strategy_lab():
+    return await strategies.get_strategies()
+
+@router.post("/strategies/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_strategies():
+    return await strategies.refresh_strategies()
+
+@router.get("/strategies/report.csv")
+async def strategy_report():
+    report=await strategies.get_strategies()
+    buf=io.StringIO()
+    columns=["strategy","asset","observation_date","generated_at","direction","status","stop","target","net_pnl_usd","closed_at"]
+    writer=csv.DictWriter(buf,fieldnames=columns,extrasaction="ignore")
+    writer.writeheader()
+    for portfolio in report["portfolios"]:
+        writer.writerows(portfolio["journal"])
+    return Response(buf.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=strategy-journal-recent.csv","Cache-Control":"no-store"})

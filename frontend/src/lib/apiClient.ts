@@ -111,7 +111,33 @@ export interface CompetitionReport {
  comparison:{common_windows:number;models:{model_version:string;mean_net_pct:number|null;champion_mean_net_pct:number|null;mean_edge_pct:number|null}[]};
  calibrated_model:{run_date:string;observation_date:string;probability:number;forecast:string;training_samples:number;validation_samples:number;metrics:{calibration_samples:number;test_samples:number;brier:number;raw_brier:number;base_brier:number;calibration_eligible:boolean;reliability:{low:number;high:number;count:number;mean_prediction:number;observed_frequency:number}[];methodology:string}}|null;
 }
+export interface IctWorkspace {
+ asset:string;as_of:string|null;primary_bias:string;methodology:string;
+ bars:{datetime:string;open:number;high:number;low:number;close:number}[];
+ structure:{date:string;kind:string;side:number;level:number;invalidation:number;displacement:{strong:boolean;body_to_prior_range:number;body_fraction:number}|null}[];
+ zones:{kind:string;date:string;side:number;low:number;high:number;mid:number;status:string;quality_score?:number}[];
+ ranges:{name:string;low:number;high:number;equilibrium:number;location:string;start:string;end:string}[];
+ targets:{level:number;side:string;date:string;classification:string;distance_pct:number;rank_score:number}[];
+ opening:{opens:{period:string;open:number;as_of:string;return_pct:number}[];gaps:{kind:string;date:string;low:number;high:number;mid:number}[];methodology?:string};
+ smt:{peer:string;state:string;as_of:string|null;events:{date:string;direction:string;breaking_instrument:string;kind:string}[];methodology?:string};
+ setup:{score:number;grade:string;eligible:boolean;direction:string;checks:Record<string,boolean>;invalidation:number|null};
+ sessions:{date:string;name:string;state:string;bars:number;expected:number}[];power_of_three:{date:string;pattern:string}[];
+}
+export interface DeskReport {
+ latest:{observation_date:string;generated_at:string;report:{asset:string;primary_bias:string;bias:string;setup_grade:string;setup_score:number;mode:string;
+ specialists:{name:string;role:string;assessment:string;evidence:unknown}[];
+ chief_strategist:{assessment:string;support:string[];conflicts:string[];targets:{level:number;distance_pct:number}[];invalidation:number|null;scenario:string;model_status:string}}}|null;
+ history:{date:string;generated_at:string;bias:string;grade:string}[];
+}
+export interface StrategyLab {
+ portfolios:{strategy:string;metrics:{starting_cash:number;realized_equity:number;closed:number;wins:number;losses:number;open:number;pending:number;cancelled:number;profit_factor:number|null;realized_drawdown_pct:number;trade_sharpe_unannualized:number|null;trade_sortino_unannualized:number|null;reserved_notional:number;loss_reasons:Record<string,number>;bootstrap:{paths:number;positions_per_path:number;p05_terminal:number;median_terminal:number;adverse_cost_terminal:number}|null};
+ journal:{id:string;asset:string;direction:string;status:string;observation_date:string;generated_at:string;stop:number;target:number;net_pnl_usd:number|null;thesis:{grade:string;support:string[];conflicts:string[]};state:{entry_price?:number;entry_date?:string;risk_usd?:number;reason?:string;fills?:{date:string;price:number;quantity:number;reason:string}[]}}[]}[];
+ methodology:string;
+}
 export const api = {
+  ictWorkspace:(asset:string)=>apiGet<IctWorkspace>(`/api/intelligence/workspace?asset=${asset}`,120),
+  researchDesk:(asset:string)=>apiGet<DeskReport>(`/api/intelligence/desk?asset=${asset}`,120),
+  strategyLab:()=>apiGet<StrategyLab>("/api/lab/strategies",120),
   institutionalMacro:()=>apiGet<InstitutionalMacro>("/api/intelligence/institutional",300),
   competition:(asset:string)=>apiGet<CompetitionReport>(`/api/intelligence/competition?asset=${asset}`,180),
   reinforcementModel:(asset:string)=>apiGet<ReinforcementModel>(`/api/lab/reinforcement?asset=${asset}`,300),
