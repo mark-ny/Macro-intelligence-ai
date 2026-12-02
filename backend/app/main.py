@@ -10,6 +10,7 @@ from app.deps import verify_refresh_token
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.routers import (
     ai_decision,
+    intelligence,
     chat,
     dxy,
     history,
@@ -61,6 +62,7 @@ app.include_router(news.router, prefix="/api/news", tags=["Economic News"])
 app.include_router(dxy.router, prefix="/api/dxy", tags=["DXY"])
 app.include_router(market_data.router, prefix="/api/market-data", tags=["Market Data"])
 app.include_router(ict.router, prefix="/api/ict", tags=["ICT Analysis"])
+app.include_router(intelligence.router, prefix="/api/intelligence", tags=["Intelligence Suite"])
 app.include_router(ai_decision.router, prefix="/api/ai-decision", tags=["AI Decision"])
 app.include_router(macro_analysis.router, prefix="/api/macro-analysis", tags=["Macro Analysis"])
 app.include_router(ipda.router, prefix="/api/ipda", tags=["IPDA"])

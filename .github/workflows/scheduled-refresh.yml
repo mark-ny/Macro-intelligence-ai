@@ -70,4 +70,6 @@ jobs:
           for module in ict top-down ai-decision history performance notifications; do
             refresh "$module" || exit 1
           done
+          # Optional intraday entitlement must not stop daily ingestion.
+          refresh intelligence/intraday || { echo "::warning::Intraday refresh failed; check provider entitlement"; macro_failed=1; }
           exit "$macro_failed"
