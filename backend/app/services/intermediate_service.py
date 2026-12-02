@@ -16,23 +16,24 @@ Three sub-analyses:
                             one read, rather than treating "sentiment" as a
                             single opaque number.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 import httpx
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.database import get_supabase
 from app.services.ict_service import detect_market_structure_shifts, detect_swings
 from app.services.market_data_service import ASSET_SYMBOLS, get_stored_bars, resample_bars
 
 COT_URL = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"
 
-# SoQL LIKE patterns matched against market_and_exchange_names — a
-# contains-match is more robust than an exact string, since the CFTC's
-# exact naming/punctuation for a contract can vary by report vintage.
-COT_MARKET_PATTERNS: dict[str, str] = {
-    "XAUUSD": "%GOLD%COMMODITY EXCHANGE%",
-    "NQ": "%NASDAQ-100%",
+# CFTC Legacy Futures Only contract codes. Use precisely one contract
+# series per asset; broad names can match multiple reports for one week.
+# The Nasdaq contract is consolidated (not the separate mini/micro series).
+COT_MARKET_CODES: dict[str, str] = {
+    "XAUUSD": "088691",
+    "NQ": "20974+",
 }
 
 TOP_DOWN_TIMEFRAMES = ("1M", "1W", "1D")
@@ -91,47 +92,69 @@ async def refresh_topdown_bias() -> dict:
 # ---------------------------------------------------------------------------
 # COT positioning
 # ---------------------------------------------------------------------------
+def normalize_cot_records(asset: str, records: list[dict]) -> list[dict]:
+    """Use a single CFTC contract and one row per reporting date.
+
+    Identical repeats are harmless. Conflicting repeats must not be
+    silently overwritten or added together; reject the ambiguous feed.
+    """
+    contract = COT_MARKET_CODES[asset]
+    positions = {
+        "noncommercial_long": "noncomm_positions_long_all",
+        "noncommercial_short": "noncomm_positions_short_all",
+        "commercial_long": "comm_positions_long_all",
+        "commercial_short": "comm_positions_short_all",
+    }
+    by_date = {}
+    for r in records:
+        if r.get("cftc_contract_market_code") != contract:
+            continue
+        try:
+            report_date = date.fromisoformat(r["report_date_as_yyyy_mm_dd"][:10]).isoformat()
+            row = {"report_date": report_date, "asset": asset, "market_name": r["market_and_exchange_names"]}
+            for name, field in positions.items():
+                value = Decimal(str(r[field]))
+                if not value.is_finite() or value < 0 or value != value.to_integral_value():
+                    raise ValueError("invalid position count")
+                row[name] = int(value)
+        except (KeyError, ValueError, TypeError, InvalidOperation):
+            raise ValueError("Malformed CFTC contract report") from None
+        if report_date in by_date and by_date[report_date] != row:
+            raise ValueError("Conflicting CFTC reports for a contract/date")
+        by_date[report_date] = row
+    return [by_date[d] for d in sorted(by_date, reverse=True)]
+
+
 async def refresh_cot_data(reports_back: int = 26) -> dict:
     rows_written = 0
     errors: dict[str, str] = {}
+    supabase = get_supabase()
 
     async with httpx.AsyncClient(timeout=20.0) as client:
-        for asset, pattern in COT_MARKET_PATTERNS.items():
+        for asset, code in COT_MARKET_CODES.items():
             try:
                 response = await client.get(
                     COT_URL,
                     params={
-                        "$where": f"upper(market_and_exchange_names) like '{pattern}'",
-                        "$order": "report_date_as_yyyy_mm_dd DESC",
-                        "$limit": reports_back,
+                        "$where": f"cftc_contract_market_code = '{code}'",
+                        "$order": "report_date_as_yyyy_mm_dd DESC, id DESC",
+                        "$limit": reports_back * 2,
                     },
                 )
                 response.raise_for_status()
                 records = response.json()
-            except Exception as exc:  # noqa: BLE001
-                errors[asset] = str(exc)
-                continue
-
-            supabase = get_supabase()
-            rows = []
-            for r in records:
-                try:
-                    rows.append({
-                        "report_date": r["report_date_as_yyyy_mm_dd"][:10],
-                        "asset": asset,
-                        "market_name": r.get("market_and_exchange_names"),
-                        "noncommercial_long": int(float(r.get("noncomm_positions_long_all", 0))),
-                        "noncommercial_short": int(float(r.get("noncomm_positions_short_all", 0))),
-                        "commercial_long": int(float(r.get("comm_positions_long_all", 0))),
-                        "commercial_short": int(float(r.get("comm_positions_short_all", 0))),
-                    })
-                except (KeyError, ValueError, TypeError):
-                    continue  # skip a malformed row rather than failing the whole refresh
-
-            if rows:
+                if not isinstance(records, list):
+                    raise ValueError("Invalid CFTC response")
+                rows = normalize_cot_records(asset, records)[:reports_back]
+                if not rows:
+                    raise ValueError("No CFTC contract reports")
                 supabase.table("cot_positioning").upsert(rows, on_conflict="report_date,asset").execute()
                 rows_written += len(rows)
-
+            except Exception as exc:
+                # Return a safe diagnostic; the workflow must still fail.
+                errors[asset] = type(exc).__name__
+    if rows_written:
+        clear_cache()
     return {"rows_written": rows_written, "assets_with_errors": errors}
 
 
