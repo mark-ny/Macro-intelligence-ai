@@ -4,7 +4,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: [".github/workflows/dependency-locks.yml"]
+    paths: [".github/workflows/dependency-locks.yml", "backend/requirements.in", "frontend/package.json"]
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       - name: Resolve Python 3.12 Linux wheels and record hashes
         working-directory: backend
         run: |
-          python -m pip install --dry-run --ignore-installed --only-binary=:all: --report resolved.json -r requirements.txt
+          python -m pip install --dry-run --ignore-installed --only-binary=:all: --report resolved.json -r requirements.in
           python - <<'PY'
           import json
           from pathlib import Path
