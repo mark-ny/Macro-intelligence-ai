@@ -3,9 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --font-display: "Source Serif 4", serif;
-  --font-sans: "Inter", sans-serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 
 /* Color tokens as "R G B" triplets (not hex) so Tailwind's

@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Inter, Source_Serif_4 } from "next/font/google";
 
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
@@ -8,18 +7,6 @@ import { ChatWidget } from "@/components/chat/ChatWidget";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 import "./globals.css";
-
-const display = Source_Serif_4({
-  subsets: ["latin"],
-  weight: ["500", "600"],
-  variable: "--font-display",
-});
-const sans = Inter({ subsets: ["latin"], variable: "--font-sans" });
-const mono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-mono",
-});
 
 export const metadata: Metadata = {
   title: "Macro Intelligence AI",
@@ -35,7 +22,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
+    <html lang="en">
       <head>
         {/* Runs before hydration to set data-theme from localStorage,
             avoiding a flash of the default (dark) theme for users who
