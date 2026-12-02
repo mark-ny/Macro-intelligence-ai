@@ -1,7 +1,7 @@
 """Bounded discovery and true synchronized completed-bar Q research.
 No promotion into the production price-first policy. One frozen cohort at a
 time; prospective samples start strictly after freeze and are never reused
-for selection of that artifact. Session gaps flatten experimental exposure.
+for selection of that artifact. Gap exposure is charged at the next observed close and blocks review.
 """
 import asyncio
 from datetime import datetime,timezone,timedelta
@@ -57,34 +57,45 @@ def train(data,end):
     for epoch in range(6):
         pos=0
         for i in range(end-1):
-            if states[i] is None or stamps[i+1]-stamps[i]!=INTERVAL:
+            if stamps[i+1]-stamps[i]!=INTERVAL:
+                # No ordinary Q update on an unobserved execution interval.
                 pos=0;continue
-            terminal=i==end-2 or states[i+1] is None or (i+2<end and stamps[i+2]-stamps[i+1]!=INTERVAL)
-            a=0 if terminal else int(rng.choice(allowed(gates[i]))) if rng.random()<.2 else action(q,states[i],pos,gates[i])
+            terminal=i==end-2
+            if states[i] is None:
+                pos=0;continue
+            permitted=allowed(gates[i])
+            a=0 if terminal else int(rng.choice(permitted)) if rng.random()<.2 else action(q,states[i],pos,gates[i])
             reward=float(pos*(prices[i+1]/prices[i]-1)*100-COST*abs(a-pos))
             idx=states[i]+(pos+1,a+1)
-            future=0 if terminal else max(float(q[states[i+1]+(a+1,j+1)]) for j in allowed(gates[i+1]))
+            future=0 if terminal or states[i+1] is None else max(float(q[states[i+1]+(a+1,j+1)]) for j in allowed(gates[i+1]))
             q[idx]+=.08*(reward+.95*future-q[idx]);pos=a
     return q
 
 def evaluate(data,q,start,end):
-    prices,stamps,states,gates=data;pos=basepos=0;net=[];base=[];losses={};exposed=0
+    prices,stamps,states,gates=data;pos=basepos=0;net=[];base=[];losses={};exposed=0;valid=0;gap_exposed=0;gap_intervals=0;baseline_gap_exposed=0
     for i in range(start,end-1):
-        if states[i] is None or stamps[i+1]-stamps[i]!=INTERVAL:
-            pos=basepos=0;continue
-        terminal=i==end-2 or states[i+1] is None or (i+2<end and stamps[i+2]-stamps[i+1]!=INTERVAL)
+        terminal=i==end-2
+        # The action depends on the current state, not the next state.
         a=0 if terminal else action(q,states[i],pos,gates[i])
-        b=0 if terminal else gates[i]
+        b=0 if terminal or states[i] is None else gates[i]
         move=float((prices[i+1]/prices[i]-1)*100)
+        gap=stamps[i+1]-stamps[i]!=INTERVAL
+        if gap:
+            # Model flattening at the next observed close, not an invented
+            # fill before the gap. Charge gap movement and flag exposure.
+            gap_intervals+=1;gap_exposed+=int(pos!=0);baseline_gap_exposed+=int(basepos!=0)
+            a=b=0
+        elif states[i] is not None:valid+=1
         r=pos*move-COST*abs(a-pos);baseline=basepos*move-COST*abs(b-basepos)
-        net.append(r);base.append(baseline);exposed+=int(pos!=0)
+        net.append(r);base.append(baseline);exposed+=int(pos!=0 and not gap)
         if r<0:
-            reason="cost_drag" if pos*move>=0 else "high_volatility" if states[i][-1] else "adverse_move"
+            reason="gap_exposure" if gap and pos else "cost_drag" if pos*move>=0 else "high_volatility" if states[i] is not None and states[i][-1] else "adverse_move"
             losses[reason]=losses.get(reason,0)+1
         pos,basepos=a,b
     def dd(a):
         c=np.r_[0,np.cumsum(a)];return round(float(np.max(np.maximum.accumulate(c)-c)),4)
-    return {"steps":len(net),"exposed_steps":exposed,"candidate_mean_pct":round(mean(net),6) if net else None,"baseline_mean_pct":round(mean(base),6) if base else None,
+    return {"steps":len(net),"valid_steps":valid,"exposed_steps":exposed,"gap_intervals":gap_intervals,"gap_exposure_steps":gap_exposed,"baseline_gap_exposure_steps":baseline_gap_exposed,
+            "candidate_mean_pct":round(mean(net),6) if net else None,"baseline_mean_pct":round(mean(base),6) if base else None,
             "candidate_drawdown_pct":dd(net),"baseline_drawdown_pct":dd(base),"loss_reasons":losses}
 
 def discover(bars):
@@ -92,7 +103,7 @@ def discover(bars):
     return {i:patterns(bars[max(0,i-95):i+1]) for i in range(23,len(bars))}
 
 def simulate(bars,events,rule,start,end):
-    pnl=[];reasons={};i=start
+    pnl=[];reasons={};i=start;unresolved=0
     while i<end-13:
         match=next((p for p in events.get(i,[]) if p["model"]==rule["model"]),None)
         if not match:i+=1;continue
@@ -105,13 +116,20 @@ def simulate(bars,events,rule,start,end):
         for j in range(i+1,min(i+13,end)):
             x=bars[j];last=j
             if utc_time(x["datetime"])-utc_time(bars[j-1]["datetime"])!=INTERVAL:
-                reason="coverage_gap";break
+                reason="coverage_gap"
+                if entry is not None:
+                    exit_price=x["open"];unresolved+=1
+                break
             if entry is None:
                 if j>i+3:break
                 if rule["entry"]=="next_open":entry=x["open"]
                 else:
                     level=reference-side*.25*risk
-                    if not x["low"]<=level<=x["high"]:continue
+                    if side*(x["open"]-stop)<=0 or side*(target-x["open"])<=0:reason="opening_gap";break
+                    if not x["low"]<=level<=x["high"]:
+                        invalid=(x["low"]<=stop or x["high"]>=target) if side==1 else (x["high"]>=stop or x["low"]<=target)
+                        if invalid:reason="invalidated_before_entry";break
+                        continue
                     entry=level
                     # Unknown ordering on a limit-fill candle: stop-first;
                     # do not credit any target until a later candle.
@@ -127,7 +145,7 @@ def simulate(bars,events,rule,start,end):
             pnl.append(side*(exit_price/entry-1)*100-2*COST)
         if reason:reasons[reason]=reasons.get(reason,0)+1
         i=max(i+1,last+1)
-    return {"trades":len(pnl),"mean_net_pct":round(mean(pnl),6) if pnl else None,"net_sum_pct":round(sum(pnl),6),"reasons":reasons}
+    return {"trades":len(pnl),"mean_net_pct":round(mean(pnl),6) if pnl else None,"net_sum_pct":round(sum(pnl),6),"unresolved":unresolved,"reasons":reasons}
 
 def fit(bars):
     data=features(bars);split=int(len(bars)*.7)
@@ -152,7 +170,7 @@ def forward(artifact,bars,frozen):
     if q.shape!=SHAPE or not np.isfinite(q).all():raise ValueError("Invalid frozen model")
     result=evaluate(features(data),q,start,len(data))
     rule=artifact["rule"]
-    result.update({"status":"review_required" if result["exposed_steps"]>=30 and (result["candidate_mean_pct"] or 0)>max(0,result["baseline_mean_pct"] or 0) and result["candidate_drawdown_pct"]<=result["baseline_drawdown_pct"] else "no_demonstrated_edge",
+    result.update({"status":"review_required" if result["valid_steps"]>=100 and result["exposed_steps"]>=30 and result["gap_exposure_steps"]==0 and (result["candidate_mean_pct"] or 0)>max(0,result["baseline_mean_pct"] or 0) and result["candidate_drawdown_pct"]<=result["baseline_drawdown_pct"] else "no_demonstrated_edge",
                    "rule_result":simulate(data,discover(data),rule,start,len(data)) if rule else None,
                    "start":future[0]["datetime"],"end":future[-1]["datetime"],"evaluation_hash":digest(future)})
     return result

@@ -14,3 +14,12 @@ def test_future_prices_cannot_change_prefix_features_or_training():
 def test_grid_and_no_fabricated_signals():
     assert len(GRID)==48
     assert simulate(bars(100),{},GRID[0],25,100)["trades"]==0
+
+def test_exposed_gap_is_charged_and_flagged():
+    from app.services.intraday_learning_service import evaluate,SHAPE
+    q=np.zeros(SHAPE);state=(2,2,2,0);q[state+(1,2)]=1;q[state+(2,2)]=1
+    t=[T,T+timedelta(minutes=15),T+timedelta(minutes=60),T+timedelta(minutes=75)]
+    d=(np.array([100.,100.,90.,90.]),t,[state]*4,[1]*4)
+    r=evaluate(d,q,0,4)
+    assert r["gap_exposure_steps"]==1
+    assert r["candidate_mean_pct"]<0 and r["loss_reasons"]["gap_exposure"]==1

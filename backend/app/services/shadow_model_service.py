@@ -13,7 +13,7 @@ from app.services.advanced_ict_service import utc_time,INTERVAL
 def eligible(cohort):
     f=cohort.get("forward") or {}
     a=f.get("candidate_mean_pct");b=f.get("baseline_mean_pct")
-    return bool(cohort.get("version")==VERSION and f.get("status")=="review_required" and f.get("steps",0)>=100 and f.get("exposed_steps",0)>=30 and a is not None and b is not None and a>max(b,0)
+    return bool(cohort.get("version")==VERSION and f.get("status")=="review_required" and f.get("valid_steps",0)>=100 and f.get("gap_exposure_steps") == 0 and f.get("exposed_steps",0)>=30 and a is not None and b is not None and a>max(b,0)
         and f.get("candidate_drawdown_pct",float("inf"))<=f.get("baseline_drawdown_pct",-1))
 
 def latest_review(db,asset):
