@@ -47,3 +47,51 @@ def test_unclosed_or_stale_quote_cannot_signal():
     d,p,b=inputs()
     assert opportunity("NQ",d,p,"2026-12-01",b,NOW+timedelta(hours=1)) is None
     assert opportunity("NQ",d,p,"2026-12-01",b,NOW.replace(minute=0,hour=15)) is None
+
+
+import pytest
+from types import SimpleNamespace
+from app.services import telegram_alert_service as service
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_status,provider_error,message_id,expected_second",[
+    ("sent",None,123,"duplicate"),
+    ("unknown","DeliveryUncertain",None,"previous_attempt"),
+])
+async def test_delivery_claim_prevents_repeat(monkeypatch,provider_status,provider_error,message_id,expected_second):
+    records={}
+    sends=[]
+    class Query:
+        def upsert(self,row,**kwargs):
+            self.mode="insert";self.row=row;return self
+        def update(self,row):
+            self.mode="update";self.row=row;return self
+        def select(self,fields):
+            self.mode="select";return self
+        def eq(self,key,value):
+            if key=="alert_key":self.key=value
+            return self
+        def limit(self,n):return self
+        def execute(self):
+            if self.mode=="insert":
+                key=self.row["alert_key"]
+                if key in records:return SimpleNamespace(data=[])
+                records[key]=dict(self.row);return SimpleNamespace(data=[records[key]])
+            if self.mode=="update":
+                records[self.key].update(self.row);return SimpleNamespace(data=[records[self.key]])
+            return SimpleNamespace(data=[records[self.key]])
+    monkeypatch.setattr(service,"get_supabase",lambda:SimpleNamespace(table=lambda name:Query()))
+    async def send(*args):
+        sends.append(1)
+        return provider_status,provider_error,message_id
+    monkeypatch.setattr(service,"telegram_send",send)
+    assert (await service.deliver("setup:test","NQ",{},"body","token","chat"))[0]==provider_status
+    assert (await service.deliver("setup:test","NQ",{},"body","token","chat"))[0]==expected_second
+    assert len(sends)==1
+
+@pytest.mark.asyncio
+async def test_disabled_alerts_never_access_database(monkeypatch):
+    monkeypatch.setattr(service,"configuration",lambda:(False,"",""))
+    def forbidden():raise AssertionError("disabled alerts should not access database")
+    monkeypatch.setattr(service,"get_supabase",forbidden)
+    assert (await service.refresh_alerts())["state"]=="disabled"
