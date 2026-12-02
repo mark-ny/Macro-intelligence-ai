@@ -59,7 +59,26 @@ export interface ResearchForecast {
   latest: { observation_date: string; generated_at: string; decision: string; score: number; coverage: number; baseline_decision: string; factors: Record<string, number | null> } | null;
 }
 
+export interface IntelligenceMacro {
+  fed_target_midpoint: {value:number;as_of:string}|null;
+  policy: {name:string; observation:{value:number|null;as_of:string|null;state:string}|null;fed_spread_pp:number|null}[];
+  liquidity: {date:string;usd_billions:number}[];
+  surprises: {id:string;event_name:string;release_at:string;unit:string;expected:number;actual:number|null;surprise:number|null;expectation_source:string;actual_source:string|null}[];
+  methodology:string;
+}
+export interface IntelligenceICT {
+  asset:string; daily_as_of:string|null;intraday_as_of:string|null;
+  liquidity:{side:string;level:number;date:string;distance_pct:number}[];
+  daily_patterns:Record<string,Record<string,string|number>[]>;
+  intraday_patterns:Record<string,Record<string,string|number>[]>;
+  sessions:{date:string;name:string;state:string;bars:number;expected:number;high?:number;low?:number}[];
+  power_of_three:{date:string;pattern:string}[];
+  methodology:string;
+}
 export const api = {
+  intelligenceMacro:()=>apiGet<IntelligenceMacro>("/api/intelligence/macro",300),
+  intelligenceICT:(asset:string)=>apiGet<IntelligenceICT>(`/api/intelligence/ict?asset=${asset}`,120),
+  intelligenceAgents:(asset:string)=>apiGet<Record<string,unknown>>(`/api/intelligence/agents?asset=${asset}`,120),
   macroIndicators: () => apiGet<MacroIndicators>("/api/macro-indicators", 300),
   dataStatus: () => apiGet<DataStatus>("/api/data-status", 60),
   health: () => apiGet<{ status: string }>("/api/health", 0),

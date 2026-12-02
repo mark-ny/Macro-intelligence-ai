@@ -15,6 +15,12 @@ SERIES = {
     "PAYEMS": ("Nonfarm payroll employment", "thousand persons", 65, 1),
     "ICSA": ("Initial jobless claims", "claims", 21, 4),
     "WALCL": ("Federal Reserve total assets", "USD millions", 21, 4),
+    "DFEDTARU": ("Fed target upper bound", "%", 7, 20),
+    "DFEDTARL": ("Fed target lower bound", "%", 7, 20),
+    "ECBDFR": ("ECB deposit facility rate", "%", 7, 20),
+    "BOERUKM": ("Bank of England policy rate (monthly)", "%", 65, 1),
+    "WDTGAL": ("Treasury General Account Wednesday", "USD millions", 21, 4),
+    "RRPONTSYD": ("Overnight reverse repos", "USD billions", 7, 20),
     "GDPC1": ("Real GDP", "billions chained USD, SAAR", 150, 1),
 }
 

@@ -35,6 +35,7 @@ const NAV_ITEMS = [
   { href: "/news", label: "Economic news", icon: Newspaper },
   { href: "/dxy", label: "DXY forecast", icon: Banknote },
   { href: "/ict", label: "ICT analysis", icon: CandlestickChart },
+  { href: "/intelligence", label: "Intelligence lab", icon: Telescope },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
   { href: "/performance", label: "Performance", icon: BarChart3 },
