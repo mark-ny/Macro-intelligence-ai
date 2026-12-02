@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.services.data_status_service import get_data_status
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.routers import (
     ai_decision,
@@ -74,3 +75,8 @@ async def health():
     """Also the endpoint GitHub Actions pings to keep the free Render
     instance warm between scheduled refreshes."""
     return {"status": "ok", "service": "macro-intelligence-ai-backend", "env": settings.environment}
+
+
+@app.get("/api/data-status", tags=["Health"])
+async def data_status():
+    return await get_data_status()

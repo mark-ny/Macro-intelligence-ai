@@ -36,7 +36,14 @@ async function apiGet<T>(path: string, revalidateSeconds = 60): Promise<T | null
   }
 }
 
+export interface DataStatus {
+  checked_at: string;
+  all_recent: boolean;
+  sources: { source: string; state: string; as_of: string | null; age_days: number | null; max_age_days: number }[];
+}
+
 export const api = {
+  dataStatus: () => apiGet<DataStatus>("/api/data-status", 60),
   health: () => apiGet<{ status: string }>("/api/health", 0),
 
   treasury: {

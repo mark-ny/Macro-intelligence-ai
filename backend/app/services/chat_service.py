@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.services import (
     ai_decision_service,
     dxy_service,
+    data_status_service,
     history_service,
     ict_service,
     ipda_service,
@@ -34,12 +35,13 @@ SYSTEM_PROMPT = (
     "understand what the dashboard is showing, including its own track record.\n\n"
     "Always use your tools to pull real, current data before answering questions about "
     "live prices, signals, decisions, macro conditions, performance, or upcoming events — "
-    "never guess or invent numbers. If a tool returns nothing, say so plainly.\n\n"
+    "never guess or invent numbers. Check data freshness and label stale observations as historical. If a tool returns nothing, say so plainly.\n\n"
     "You are not a financial advisor and this isn't financial advice — say so naturally "
     "if someone asks for a trade recommendation. Keep answers concise."
 )
 
 FUNCTION_DECLARATIONS = [
+    {"name": "get_data_freshness", "description": "Observation dates and freshness. Use before current-market claims.", "parameters": {"type": "object", "properties": {}}},
     {
         "name": "get_market_snapshot",
         "description": (
@@ -173,6 +175,9 @@ def _safe_json(value):
 async def _run_tool(name: str, tool_input: dict) -> dict | list:
     """Executes one tool call. Output size directly drives token cost per
     turn, so this stays lean rather than passing whole raw rows through."""
+    if name == "get_data_freshness":
+        return await data_status_service.get_data_status()
+
     if name == "get_market_snapshot":
         asset = tool_input.get("asset", "XAUUSD")
         decision = await ai_decision_service.get_latest_decision(asset)
