@@ -1,26 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import Link from "next/link";
 
 import { createClient } from "@/lib/supabase/client";
 import { FormField } from "@/components/ui/FormField";
 
 export default function LoginPage() {
+  return <Suspense fallback={<p className="text-sm text-muted">Loading login…</p>}><LoginForm/></Suspense>;
+}
+
+function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [resetSuccess, setResetSuccess] = useState(false);
+  const resetSuccess = useSearchParams().get("reset") === "success";
   const [currentEmail, setCurrentEmail] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("reset") === "success") {
-      setResetSuccess(true);
-      window.history.replaceState(window.history.state, "", "/login");
-    }
     const supabase = createClient();
     supabase.auth.getUser().then(({ data }) => setCurrentEmail(data.user?.email ?? null));
   }, []);

@@ -12,7 +12,8 @@ from app.services.history_service import grade_decision
 from app.services.market_data_service import ASSET_SYMBOLS, get_stored_bars, resample_bars
 from app.services.intermediate_service import _bias_from_bars
 
-MODEL = "macro-ict-shadow-v1"
+LEGACY_MODEL = "macro-ict-shadow-v1"
+MODEL = "price-action-first-v1"
 WEIGHTS = {
     "XAUUSD": {"real_yields": 2, "volatility": 0, "credit": 0, "dollar": 2, "daily": 2, "weekly": 1, "monthly": 1},
     "NQ": {"real_yields": 2, "volatility": 1, "credit": 1, "dollar": 1, "daily": 2, "weekly": 1, "monthly": 1},
@@ -43,7 +44,6 @@ def completed_bars(bars: list[dict], now: datetime) -> list[dict]:
 async def refresh_research() -> dict:
     db = get_supabase()
     now = datetime.now(timezone.utc)
-    macro = {i["series"]: i for i in (await macro_indicators_service.get_indicators())["indicators"]}
     stored = 0
     evaluated = 0
     errors = {}
@@ -55,29 +55,21 @@ async def refresh_research() -> dict:
             observation = bars[-1]["datetime"][:10]
             fresh = (now.date() - datetime.fromisoformat(observation).date()).days <= 7
             if fresh:
-                baseline = await ai_decision_service.get_latest_decision(asset)
-                if not baseline or baseline["created_at"][:10] != now.date().isoformat():
-                    raise ValueError("Missing current baseline")
-                dollar = (baseline.get("contributing_factors") or {}).get("dxy_trend")
-                factors = {
-                    "real_yields": macro_direction(macro.get("DFII10"), 0.10),
-                    "volatility": macro_direction(macro.get("VIXCLS"), 2.0),
-                    "credit": macro_direction(macro.get("BAMLH0A0HYM2"), 0.15),
-                    "dollar": {"up": -1, "down": 1, "flat": 0}.get(dollar),
-                }
-                for name, period in (("daily","1D"),("weekly","1W"),("monthly","1M")):
-                    tf_bars = resample_bars(bars, period)
-                    if period != "1D":
-                        # Last group may be incomplete, so use only prior periods.
-                        tf_bars = tf_bars[:-1]
-                    direction = _bias_from_bars(tf_bars)[0] if len(tf_bars) >= 7 else None
-                    factors[name] = {"bullish": 1, "bearish": -1, "neutral": 0}.get(direction)
-                payload = {"asset": asset, "model_version": MODEL, "observation_date": observation,
-                           "generated_at": now.isoformat(), "factors": factors,
-                           "baseline_decision": baseline["decision"], **score_factors(asset, factors, fresh)}
-                result = db.table("research_forecasts").upsert(payload, on_conflict="asset,model_version,observation_date", ignore_duplicates=True).execute()
-                stored += len(result.data or [])
-            pending = db.table("research_forecasts").select("*").eq("asset",asset).eq("model_version",MODEL).is_("evaluated_at","null").order("generated_at").limit(500).execute().data
+                current = await ai_decision_service.get_latest_decision(asset)
+                if not current or current["created_at"][:10] != now.date().isoformat():
+                    raise ValueError("Missing current price policy")
+                detail=current.get("contributing_factors") or {}
+                if detail.get("model_version")!=MODEL or detail.get("observation_date")!=observation:
+                    raise ValueError("Price policy not refreshed")
+                legacy=await ai_decision_service.compute_legacy_decision(asset)
+                result_policy=detail["policy"]
+                payload={"asset":asset,"model_version":MODEL,"observation_date":observation,
+                         "generated_at":now.isoformat(),"factors":detail["price_factors"],
+                         "baseline_decision":legacy["decision"],"decision":current["decision"],
+                         "score":result_policy["score"],"coverage":result_policy["coverage"]}
+                result=db.table("research_forecasts").upsert(payload,on_conflict="asset,model_version,observation_date",ignore_duplicates=True).execute()
+                stored+=len(result.data or [])
+            pending = db.table("research_forecasts").select("*").eq("asset",asset).in_("model_version",[MODEL,LEGACY_MODEL]).is_("evaluated_at","null").order("generated_at").limit(500).execute().data
             for row in pending:
                 generated = datetime.fromisoformat(row["generated_at"].replace("Z","+00:00"))
                 if bars[0]["datetime"][:10] > generated.date().isoformat():
@@ -114,4 +106,4 @@ async def get_research(asset: str) -> dict:
     return {"asset": asset, "model_version": MODEL, "latest": latest[0] if latest else None,
             "evaluated": n, "candidate_mean_pct": round(sum(float(r["pnl_pct"]) for r in rows)/n,3) if n else None,
             "baseline_mean_pct": round(sum(float(r["baseline_pnl_pct"]) for r in rows)/n,3) if n else None,
-            "status": "collecting_evidence", "methodology": "Paired five-session forward returns, uncalibrated heuristic score; overlapping forecasts are not trades."}
+            "status": "collecting_evidence", "methodology": "Versioned price-first policy versus former macro/news rules on the same future closes. Five-session paired returns; score is not probability. Prior legacy forecasts remain preserved and graded."}

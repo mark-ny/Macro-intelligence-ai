@@ -11,10 +11,11 @@ from app.services.market_data_service import ASSET_SYMBOLS,get_stored_bars,resam
 from app.services.history_service import grade_decision
 from app.services.intermediate_service import _bias_from_bars
 
-REGIME="regime-weighted-macro-v1"
-MOMENTUM="multitimeframe-momentum-v1"
-CALIBRATED="calibrated-price-forward-v1"
-ENSEMBLE="guarded-consensus-v1"
+LEGACY_MODELS=("regime-weighted-macro-v1","multitimeframe-momentum-v1","calibrated-price-forward-v1","guarded-consensus-v1")
+REGIME="regime-weighted-price-v2"
+MOMENTUM="multitimeframe-momentum-v2"
+CALIBRATED="calibrated-price-forward-v2"
+ENSEMBLE="guarded-price-consensus-v2"
 MODELS=(REGIME,MOMENTUM,CALIBRATED,ENSEMBLE)
 SIDES={"short":-1,"neutral":0,"long":1}
 
@@ -89,6 +90,24 @@ def consensus(votes,regime,risk,drift_state):
     return {"score":round(score,4),"coverage":round(len(active)/3,4),"decision":direction,
             "guard":"abstain_on_drift_or_regime" if blocked else "require_two_agreeing_votes"}
 
+def price_gate(decision,primary):
+    # Macro context and independent classifiers cannot manufacture an
+    # actionable direction against the confirmed price-first policy.
+    return decision if primary in ("long","short") and decision==primary else "neutral"
+
+def price_consensus(primary,momentum,calibrated_vote,regime,drift_state):
+    if primary not in ("long","short"):
+        return {"decision":"neutral","score":0,"coverage":0,"guard":"no_confirmed_price_setup"}
+    active=[v for v in (momentum,calibrated_vote) if v in SIDES]
+    coverage=(1+len(active))/3
+    if drift_state=="deteriorating" or regime in {"unknown","volatile"}:
+        return {"decision":"neutral","score":0,"coverage":round(coverage,4),"guard":"price_regime_or_drift"}
+    # A macro vote is deliberately not an argument. Price momentum must
+    # confirm; a historically eligible opposing price classifier can abstain.
+    ok=momentum==primary and calibrated_vote not in (("short",) if primary=="long" else ("long",))
+    return {"decision":primary if ok else "neutral","score":float(SIDES[primary]) if ok else 0,"coverage":round(coverage,4),
+            "guard":"confirmed_price_consensus" if ok else "price_confirmation_conflict"}
+
 def load_rows(db,asset,version):
     q=db.table("research_forecasts").select("*").eq("asset",asset).eq("model_version",version).order("generated_at").order("id")
     rows=[];offset=0
@@ -118,14 +137,16 @@ def compare_models(rows_by_model):
 
 async def refresh_ensemble():
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat();stored=evaluated=0;errors={}
-    macro=await institutional.get_institutional()
-    indicators={r["series"]:r for r in (await get_indicators())["indicators"]}
+    try:macro=await institutional.get_institutional()
+    except Exception:macro={"financial_regime":"unknown","inflation_regime":"unknown","liquidity_breadth":{"covered":0,"expanding":0,"contracting":0},"checked_at":None}
+    try:indicators={r["series"]:r for r in (await get_indicators())["indicators"]}
+    except Exception:indicators={}
     for asset in ASSET_SYMBOLS:
         try:
             bars=sorted((b for b in await get_stored_bars(asset) if b["datetime"][:10]<today),key=lambda b:b["datetime"])
             if not bars:raise ValueError("No bars")
             obs=bars[-1]["datetime"][:10]
-            existing={version:load_rows(db,asset,version) for version in MODELS}
+            existing={version:load_rows(db,asset,version) for version in (*MODELS,*LEGACY_MODELS)}
             for rows in existing.values():
                 for row in rows:
                     if row.get("evaluated_at"):continue
@@ -139,6 +160,9 @@ async def refresh_ensemble():
             if all(any(r["observation_date"]==obs for r in existing[v]) for v in MODELS):continue
             base=await champion.get_latest_decision(asset)
             if not base or base["created_at"][:10]!=today or (now.date()-datetime.fromisoformat(obs).date()).days>7:raise ValueError("Missing fresh champion or market")
+            primary_detail=base.get("contributing_factors") or {}
+            if primary_detail.get("model_version")!="price-action-first-v1" or primary_detail.get("observation_date")!=obs:raise ValueError("Fresh price-first policy required")
+            primary=base["decision"]
             regime=price_regime([float(b["close"]) for b in bars]);risk=macro["financial_regime"]
             intra=db.table("intraday_prices").select("bar_start,close").eq("asset",asset).order("bar_start",desc=True).limit(16).execute().data
             tf=timeframe_factors(bars,intra,now)
@@ -151,7 +175,13 @@ async def refresh_ensemble():
                "liquidity":sign(breadth["expanding"]-breadth["contracting"],0) if breadth["covered"]>=2 else None,
                "financial_conditions":{"risk_on":1,"risk_off":-1,"mixed":0}.get(risk),
                "credit":change("BAMLH0A0HYM2",.15),"volatility":change("VIXCLS",2)}
-            macro_score=weighted(f,dynamic_weights(asset,regime,risk))
+            # Weight only observed price features in the directional challenger.
+            # Macro data remains descriptive, never a directional vote.
+            price_inputs={**tf,**(primary_detail.get("price_factors") or {})}
+            w={"structure":30,"liquidity":20,"timeframes":15,"intermarket":15,"learning":10,"intraday":5}
+            if regime.startswith("trending"):w["structure"]*=1.25;w["timeframes"]*=1.25
+            if regime=="volatile":w["intraday"]*=.5
+            macro_score=weighted(price_inputs,w)
             momentum=weighted(tf,{"daily":3,"weekly":2,"monthly":1,"intraday":1})
             if tf["daily"] is None:macro_score["decision"]=momentum["decision"]="neutral"
             c=await calibrated.get_calibrated(asset)
@@ -163,8 +193,11 @@ async def refresh_ensemble():
             votes={"macro":macro_score["decision"] if macro_score["coverage"]>=.65 else None,"momentum":momentum["decision"] if momentum["coverage"]>=.65 else None,"calibrated":c["forecast"] if eligible else None}
             for v,key in [(REGIME,"macro"),(MOMENTUM,"momentum"),(CALIBRATED,"calibrated")]:
                 if drift(existing[v])["status"]=="deteriorating":votes[key]=None
-            ensemble=consensus(votes,regime,risk,d["status"])
-            factors={"price_regime":regime,"financial_regime":risk,"inflation_regime":macro["inflation_regime"],"input_values":f,"macro_observed_at":macro["checked_at"]}
+            ensemble=price_consensus(primary,votes["momentum"],votes["calibrated"],regime,d["status"])
+            for candidate in (macro_score,momentum,cs):candidate["decision"]=price_gate(candidate["decision"],primary)
+            votes["primary"]=primary
+            votes["macro"]=None
+            factors={"price_regime":regime,"financial_regime":risk,"inflation_regime":macro["inflation_regime"],"input_values":price_inputs,"macro_context_only":f,"macro_observed_at":macro["checked_at"]}
             records=[(REGIME,macro_score,{**factors,"weights":macro_score["weights"],"contributions":macro_score["contributions"]}),
                      (MOMENTUM,momentum,{**factors,"weights":momentum["weights"],"contributions":momentum["contributions"]}),
                      (CALIBRATED,cs,{**factors,"probability_up":probability,"calibration_eligible":eligible,"brier":c["metrics"]["brier"]}),
@@ -182,6 +215,6 @@ async def refresh_ensemble():
 async def get_competition(asset):
     db=get_supabase();rows={v:load_rows(db,asset,v) for v in MODELS}
     reports=[{"model_version":v,"latest":rows[v][-1] if rows[v] else None,"evidence":evidence.evidence(rows[v]),"drift":drift(rows[v])} for v in MODELS]
-    return {"asset":asset,"champion":"production_rules_v1","promotion":"manual_review_only","models":reports,"comparison":compare_models(rows),
+    return {"asset":asset,"champion":"price-action-first-v1","promotion":"manual_review_only","models":reports,"comparison":compare_models(rows),
             "calibrated_model":await calibrated.get_calibrated(asset),
-            "methodology":"Immutable prospective forecasts with a shared champion and five-session horizon. Regime weights are predeclared heuristics. Drift excludes deteriorating votes; experimental consensus abstains when risk or evidence is inadequate. Production decisions never change automatically."}
+            "methodology":"Versioned price-first challengers share the current price-action policy baseline. Macro and news are context only; no model may reverse a confirmed primary direction. Drift and conflicting price signals can cause abstention. Legacy model records remain graded separately."}

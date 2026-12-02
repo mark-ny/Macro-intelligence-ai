@@ -93,29 +93,22 @@ jobs:
               sys.exit("Refresh module " + sys.argv[1] + " reported provider/module errors")
           PY
           }
+          # Price history is the only raw directional prerequisite.
+          refresh market-data || { echo "::error::Market price refresh failed; directional refresh stopped"; exit 1; }
           failed=0
-          for module in treasury rates dxy news market-data; do
-            if ! refresh "$module"; then
-              echo "::error::Raw data refresh failed for $module"
-              failed=1
-            fi
+          for module in treasury rates dxy news macro-indicators intelligence/institutional intelligence/intraday; do
+            refresh "$module" || { echo "::warning::Context or supplementary feed failed: $module"; failed=1; }
           done
-          if [ "$failed" -ne 0 ]; then
-            echo "::error::Derived analysis skipped because raw input refresh failed"
-            exit 1
-          fi
-          # Expanded macro observations are diagnostic, not a prerequisite for the legacy decision model.
-          macro_failed=0
-          refresh macro-indicators || macro_failed=1
-          for module in ict top-down ai-decision history performance notifications; do
-            refresh "$module" || exit 1
+          for module in ict top-down; do
+            refresh "$module" || { echo "::warning::Supplementary technical module failed: $module"; failed=1; }
           done
-          # Optional intraday entitlement must not stop daily ingestion.
-          refresh intelligence/intraday || { echo "::warning::Intraday refresh failed; check provider entitlement"; macro_failed=1; }
-          refresh lab/research || macro_failed=1
-          refresh intelligence/institutional || macro_failed=1
-          refresh intelligence/competition || macro_failed=1
-          exit "$macro_failed"
+          # The primary engine reads completed prices directly. News/other
+          # context failures are reported, but never block its execution.
+          refresh ai-decision || failed=1
+          for module in history performance notifications lab/research intelligence/competition; do
+            refresh "$module" || failed=1
+          done
+          exit "$failed"
       - name: Record refresh result
         if: always()
         env:

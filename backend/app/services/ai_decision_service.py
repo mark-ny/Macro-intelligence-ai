@@ -182,7 +182,7 @@ def _factor_contribution(asset: str, factor: str, value) -> tuple[float, str]:
     return 0.0, f"Unknown factor: {factor}"
 
 
-async def compute_decision(asset: str) -> dict:
+async def compute_legacy_decision(asset: str) -> dict:
     if asset not in FACTOR_WEIGHTS:
         raise ValueError(f"Unknown asset '{asset}'. Valid: {sorted(FACTOR_WEIGHTS)}")
 
@@ -222,6 +222,12 @@ async def compute_decision(asset: str) -> dict:
         "rationale": rationale,
         "contributing_factors": {k: raw_values[k] for k in raw_values},
     }
+
+
+async def compute_decision(asset: str) -> dict:
+    from app.services.price_action_service import build_price_decision
+    if asset not in FACTOR_WEIGHTS:raise ValueError("Unknown asset")
+    return await build_price_decision(asset)
 
 
 async def refresh_ai_decisions() -> dict:
