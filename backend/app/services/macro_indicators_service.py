@@ -1,9 +1,10 @@
-"""Additional FRED macro observations; not calibrated trading signals."""
+"""Additional official macro observations; not calibrated trading signals."""
 from datetime import datetime, timezone
 from math import isfinite
 from app.cache import clear_cache, ttl_cache
 from app.database import get_supabase
 from app.services.treasury_service import _fetch_fred_series
+from app.services.boe_service import BOE_SERIES, BOE_SOURCE_URL, fetch_bank_rate
 from app.services.data_status_service import classify_freshness
 
 SERIES = {
@@ -18,7 +19,7 @@ SERIES = {
     "DFEDTARU": ("Fed target upper bound", "%", 7, 20),
     "DFEDTARL": ("Fed target lower bound", "%", 7, 20),
     "ECBDFR": ("ECB deposit facility rate", "%", 7, 20),
-    "BOERUKM": ("Bank of England policy rate (monthly)", "%", 65, 1),
+    BOE_SERIES: ("Bank of England official Bank Rate", "%", 7, 20),
     "WDTGAL": ("Treasury General Account Wednesday", "USD millions", 21, 4),
     "RRPONTSYD": ("Overnight reverse repos", "USD billions", 7, 20),
     "GDPC1": ("Real GDP", "billions chained USD, SAAR", 150, 1),
@@ -32,7 +33,7 @@ def summarize(series: str, rows: list[dict], now: datetime) -> dict:
     prior = dates[-periods-1] if len(dates) > periods else None
     result = {"series": series, "name": name, "unit": unit, "value": by_date[latest] if latest else None,
               "change": round(by_date[latest] - by_date[prior], 4) if prior else None,
-              "change_from": prior, "source_url": f"https://fred.stlouisfed.org/series/{series}",
+              "change_from": prior, "source_url": BOE_SOURCE_URL if series == BOE_SERIES else f"https://fred.stlouisfed.org/series/{series}",
               **classify_freshness(latest, age_limit, now)}
     # Exact matching calendar month, not a row offset when observations are missing.
     if series == "PCEPILFE" and latest:
@@ -48,7 +49,7 @@ async def refresh_indicators() -> dict:
     total = 0
     for series in SERIES:
         try:
-            observations = await _fetch_fred_series(series, days_back=800)
+            observations = await fetch_bank_rate() if series == BOE_SERIES else await _fetch_fred_series(series, days_back=800)
             if not observations:
                 raise ValueError("empty observations")
             rows = [{"series": series, "date": r["date"], "value": r["value"]} for r in observations if isfinite(r["value"])]
@@ -71,4 +72,4 @@ async def get_indicators() -> dict:
     for series in SERIES:
         rows = db.table("macro_observations").select("date,value").eq("series",series).order("date",desc=True).limit(40).execute().data
         result.append(summarize(series, rows, now))
-    return {"checked_at": now.isoformat(), "indicators": result, "methodology": "Observed changes, not forecast probabilities. Daily, weekly, monthly and quarterly series have distinct freshness thresholds; revised FRED observations are not point-in-time backtest data."}
+    return {"checked_at": now.isoformat(), "indicators": result, "methodology": "Observed changes, not forecast probabilities. Daily, weekly, monthly and quarterly series have distinct freshness thresholds; revised official observations are not point-in-time backtest data."}
