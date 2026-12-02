@@ -6,7 +6,7 @@ Partial profit and break-even activation apply to the NEXT candle.
 Persist each processed date and fill; do not reconstruct past fills.
 """
 from datetime import datetime,timezone
-from math import isfinite
+from copy import deepcopy
 import numpy as np
 from app.cache import ttl_cache,clear_cache
 from app.database import get_supabase
@@ -39,7 +39,7 @@ def eligible_report(report,strategy):
 
 def fill(position,bars,now,equity,reserved):
     """Return only state transitions supported by newly completed bars."""
-    state=dict(position.get("state") or {});side=1 if position["direction"]=="long" else -1
+    state=deepcopy(position.get("state") or {});side=1 if position["direction"]=="long" else -1
     stop=float(position["stop"]);target=float(position["target"]);status=position["status"]
     if status not in ("pending","open"):return None
     if status=="pending":
@@ -78,8 +78,12 @@ def fill(position,bars,now,equity,reserved):
             exit_fill(raw,remaining,"stop_first" if target_hit else "stop",d)
             return close("stop_first" if target_hit else "stop")
         if target_hit:
-            # Conservative target fill at level, no favorable gap bonus.
-            exit_fill(target,remaining,"target",d);return close("target")
+            # A scaled strategy always takes its first half at the halfway
+            # level, including when the final target is reached on that bar.
+            if position["strategy"]=="scaled_exit_v1" and not state["partial_done"]:
+                exit_fill((state["entry_price"]+target)/2,remaining*.5,"partial_target",d)
+                state["partial_done"]=True
+            exit_fill(target,state["remaining"],"target",d);return close("target")
         if position["strategy"]=="scaled_exit_v1" and not state["partial_done"]:
             half=(state["entry_price"]+target)/2
             hit=hi>=half if side==1 else lo<=half

@@ -9,7 +9,6 @@ from app.config import get_settings
 from app.services.market_data_service import get_stored_bars,resample_bars,validate_daily_bars,TIME_SERIES_URL
 from app.services.ict_service import detect_swings
 from app.services.advanced_ict_service import get_advanced,liquidity_levels
-from app.services.price_action_service import confirmed_structure
 from app.services.ai_decision_service import get_latest_decision
 
 PEERS={"XAUUSD":"XAG/USD","NQ":"SPY"}
@@ -174,11 +173,13 @@ async def get_workspace(asset):
     daily=bars[-180:];events=structure_events(daily);zones=gap_zones(daily)+order_blocks(daily,events);ranges=range_map(daily);targets=rank_liquidity(daily,ranges)
     primary=await get_latest_decision(asset) or {}
     if not daily or (now.date()-datetime.fromisoformat(daily[-1]["datetime"]).date()).days>7 or (primary.get("contributing_factors") or {}).get("observation_date")!=(daily[-1]["datetime"] if daily else None):primary={}
-    peer=get_supabase().table("ict_peer_prices").select("date,open,high,low,close").eq("asset",asset).order("date",desc=True).limit(180).execute().data
+    try:peer=get_supabase().table("ict_peer_prices").select("date,open,high,low,close").eq("asset",asset).order("date",desc=True).limit(180).execute().data
+    except Exception:peer=[]
     smt=smt_pair(daily,clean_bars([{"datetime":p["date"],**p} for p in peer],now))
     if smt["as_of"] and (now.date()-datetime.fromisoformat(smt["as_of"]).date()).days>7:smt["state"]="stale"
     smt["peer"]=PEERS[asset]
-    advanced=await get_advanced(asset)
+    try:advanced=await get_advanced(asset)
+    except Exception:advanced={"sessions":[],"power_of_three":[]}
     return {"asset":asset,"version":VERSION,"as_of":daily[-1]["datetime"] if daily else None,"primary_bias":primary.get("decision","neutral"),
             "bars":daily[-90:],"structure":events[-15:],"zones":sorted(zones,key=lambda z:z["date"])[-30:],"ranges":ranges,"targets":targets,
             "opening":opening_levels(bars),"smt":smt,"setup":setup_grade(primary,events,zones,targets,smt),"sessions":advanced["sessions"],"power_of_three":advanced["power_of_three"],

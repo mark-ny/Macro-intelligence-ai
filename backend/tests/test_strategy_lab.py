@@ -20,3 +20,14 @@ def test_scaled_break_even_next_bar_and_immutable_fill():
 def test_no_trades_no_fake_ratios():
     m=metrics([])
     assert m["realized_equity"]==10000 and m["trade_sharpe_unannualized"] is None and m["bootstrap"] is None
+
+def test_gap_through_stop_and_scaled_full_target():
+    p=position("scaled_exit_v1")
+    result=fill(p,[bar("2026-12-02",100,112,96,110)],NOW,10000,0)
+    assert result["status"]=="closed"
+    assert [x["reason"] for x in result["state"]["fills"]]==["partial_target","target"]
+    p=position();p["direction"]="short";p["stop"]=105;p["target"]=90
+    result=fill(p,[bar("2026-12-02",100,104,96,99)],NOW,10000,0)
+    p.update(result)
+    result=fill(p,[bar("2026-12-03",108,110,107,109)],NOW,10000,0)
+    assert result["status"]=="closed" and result["state"]["fills"][-1]["price"]>108
