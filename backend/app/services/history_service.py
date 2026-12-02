@@ -1,7 +1,7 @@
 """Version 2: fixed-session directional forecast evaluation (not executed trades)."""
 from datetime import datetime, timedelta, timezone
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.database import get_supabase
 from app.services.market_data_service import get_stored_bars
 
@@ -41,12 +41,25 @@ async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS
     supabase = get_supabase()
     now = datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=horizon_days)).isoformat()
-    pending = (supabase.table("ai_decisions").select("id,asset,decision,created_at")
-               .eq("outcome_evaluated", False).lte("created_at", cutoff)
-               .order("created_at").limit(1000).execute())
+    # Regrade legacy forecasts under v2, preserving original outcomes.
+    pending = []
+    offset = 0
+    while True:
+        batch = (supabase.table("ai_decisions").select("id,asset,decision,created_at")
+                 .lte("created_at", cutoff).order("created_at").order("id")
+                 .range(offset, offset + 499).execute().data)
+        pending.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += 500
     bars_by_asset = {}
     evaluated = 0
-    for row in pending.data:
+    for row in pending:
+        existing = (supabase.table("historical_outcomes").select("id")
+                    .eq("decision_id", row["id"]).eq("evaluation_version", EVALUATION_VERSION)
+                    .limit(1).execute().data)
+        if existing:
+            continue
         asset = row["asset"]
         if asset not in bars_by_asset:
             bars_by_asset[asset] = await get_stored_bars(asset)
@@ -63,6 +76,8 @@ async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS
             on_conflict="decision_id,evaluation_version", ignore_duplicates=True).execute()
         supabase.table("ai_decisions").update({"outcome_evaluated": True}).eq("id", row["id"]).execute()
         evaluated += 1
+    if evaluated:
+        clear_cache()
     return {"evaluated": evaluated}
 
 

@@ -24,18 +24,20 @@ jobs:
         run: |
           set -eu
           test -n "$BACKEND_URL"
-          test "${#REFRESH_TOKEN}" -ge 32
+          if [ "${#REFRESH_TOKEN}" -lt 32 ]; then echo "::error::Configure REFRESH_TOKEN (at least 32 characters) in GitHub Actions secrets"; exit 1; fi
           refresh () {
             echo "Refreshing $1"
             curl --fail --silent --show-error --connect-timeout 30 --max-time 180 \
               -X POST "${BACKEND_URL%/}/api/$1/refresh" \
-              -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json
+              -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json || return 1
             python - <<'PY'
           import json
           import sys
 
           def failed(value):
               if isinstance(value, dict):
+                  if value.get("success") is False:
+                      return True
                   for key, item in value.items():
                       if (key == "error" or key == "errors" or key.endswith("_errors")) and item:
                           return True
@@ -51,6 +53,21 @@ jobs:
               sys.exit("Refresh response contained provider/module errors")
           PY
           }
-          for module in treasury rates dxy news market-data ict top-down ai-decision history performance notifications; do
-            refresh "$module"
+          failed=0
+          for module in treasury rates dxy news market-data; do
+            if ! refresh "$module"; then
+              echo "::error::Raw data refresh failed for $module"
+              failed=1
+            fi
           done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::Derived analysis skipped because raw input refresh failed"
+            exit 1
+          fi
+          # Expanded macro observations are diagnostic, not a prerequisite for the legacy decision model.
+          macro_failed=0
+          refresh macro-indicators || macro_failed=1
+          for module in ict top-down ai-decision history performance notifications; do
+            refresh "$module" || exit 1
+          done
+          exit "$macro_failed"

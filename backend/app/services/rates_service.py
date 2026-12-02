@@ -17,7 +17,7 @@ expected funds rate over the next two years, so:
 """
 from datetime import datetime, timedelta, timezone
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.database import get_supabase
 from app.services.treasury_service import _fetch_fred_series
 
@@ -40,7 +40,7 @@ async def refresh_rates_data(days_back: int = 400) -> dict:
         try:
             observations = await _fetch_fred_series(series_id, days_back=days_back)
         except Exception as exc:  # noqa: BLE001
-            errors[label] = str(exc)
+            errors[label] = type(exc).__name__
             continue
         rows.extend(
             {"series": label, "date": obs["date"], "value": obs["value"]}
@@ -53,6 +53,8 @@ async def refresh_rates_data(days_back: int = 400) -> dict:
                 rows[i : i + 500], on_conflict="series,date"
             ).execute()
 
+    if rows:
+        clear_cache()
     return {"rows_upserted": len(rows), "series_with_errors": errors}
 
 

@@ -36,7 +36,21 @@ async function apiGet<T>(path: string, revalidateSeconds = 60): Promise<T | null
   }
 }
 
+export interface DataStatus {
+  checked_at: string;
+  all_recent: boolean;
+  sources: { source: string; state: string; as_of: string | null; age_days: number | null; max_age_days: number }[];
+}
+
+export interface MacroIndicators {
+  checked_at: string;
+  methodology: string;
+  indicators: { series: string; name: string; unit: string; value: number | null; change: number | null; change_from: string | null; state: string; as_of: string | null; source_url: string; yoy_pct?: number | null }[];
+}
+
 export const api = {
+  macroIndicators: () => apiGet<MacroIndicators>("/api/macro-indicators", 300),
+  dataStatus: () => apiGet<DataStatus>("/api/data-status", 60),
   health: () => apiGet<{ status: string }>("/api/health", 0),
 
   treasury: {

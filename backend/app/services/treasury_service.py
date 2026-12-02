@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.config import get_settings
 from app.database import get_supabase
 
@@ -84,7 +84,7 @@ async def refresh_treasury_data(days_back: int = 400) -> dict:
         try:
             observations = await _fetch_fred_series(series_id, days_back=days_back)
         except Exception as exc:  # noqa: BLE001 — we want to keep going on partial failure
-            errors[label] = str(exc)
+            errors[label] = type(exc).__name__
             continue
         rows.extend(
             {"series": label, "date": obs["date"], "value": obs["value"]}
@@ -98,6 +98,8 @@ async def refresh_treasury_data(days_back: int = 400) -> dict:
             batch = rows[i : i + 500]
             supabase.table("treasury_yields").upsert(batch, on_conflict="series,date").execute()
 
+    if rows:
+        clear_cache()
     return {"rows_upserted": len(rows), "series_with_errors": errors}
 
 

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.config import get_settings
 from app.database import get_supabase
 
@@ -88,7 +88,10 @@ async def _fetch_headlines_for_keyword(client: httpx.AsyncClient, keyword: str, 
         params={"keywords": keyword, "language": "en", "page_size": 10, "apiKey": api_key},
     )
     response.raise_for_status()
-    return response.json().get("news", [])
+    payload = response.json()
+    if payload.get("status") == "error" or not isinstance(payload.get("news"), list):
+        raise RuntimeError("Invalid Currents response")
+    return payload["news"]
 
 
 async def refresh_news_headlines() -> dict:
@@ -99,12 +102,14 @@ async def refresh_news_headlines() -> dict:
     supabase = get_supabase()
     rows: list[dict] = []
     seen_urls: set[str] = set()
+    errors = {}
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         for keyword in SEARCH_KEYWORDS:
             try:
                 articles = await _fetch_headlines_for_keyword(client, keyword, settings.currents_api_key)
-            except Exception:  # noqa: BLE001 — one bad keyword shouldn't sink the whole refresh
+            except Exception as exc:
+                errors[keyword] = type(exc).__name__
                 continue
 
             for article in articles:
@@ -131,7 +136,8 @@ async def refresh_news_headlines() -> dict:
     if rows:
         supabase.table("economic_news").upsert(rows, on_conflict="url").execute()
 
-    return {"headlines_upserted": len(rows)}
+        clear_cache()
+    return {"headlines_upserted": len(rows), "keyword_errors": errors}
 
 
 async def _resolve_release_ids(client: httpx.AsyncClient, api_key: str, names: list[str]) -> dict[str, int]:
@@ -188,12 +194,11 @@ async def refresh_economic_calendar(days_ahead: int = 60) -> dict:
             rows, on_conflict="release_id,scheduled_at"
         ).execute()
 
-    return {"calendar_events_upserted": len(rows)}
+        clear_cache()
+    return {"calendar_events_upserted": len(rows), "release_errors": [name for name in CALENDAR_RELEASE_NAMES if name not in release_ids]}
 
 
 import logging
-import traceback
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +212,7 @@ async def refresh_news_data() -> dict:
 
     response = {
         "success": True,
-        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "headlines": {},
         "calendar": {},
         "errors": [],
@@ -220,18 +225,17 @@ async def refresh_news_data() -> dict:
         response["headlines"] = headlines_result
         logger.info("Headlines refresh completed.")
     except Exception as e:
-        logger.exception("Headlines refresh failed")
-        traceback.print_exc()
+        logger.warning("Headlines refresh failed (%s)", type(e).__name__)
 
         response["success"] = False
         response["headlines"] = {
             "status": "failed",
-            "error": str(e),
+            "error": type(e).__name__,
         }
 
         response["errors"].append({
             "module": "headlines",
-            "message": str(e),
+            "message": type(e).__name__,
         })
 
     # Refresh calendar
@@ -241,18 +245,17 @@ async def refresh_news_data() -> dict:
         response["calendar"] = calendar_result
         logger.info("Calendar refresh completed.")
     except Exception as e:
-        logger.exception("Calendar refresh failed")
-        traceback.print_exc()
+        logger.warning("Calendar refresh failed (%s)", type(e).__name__)
 
         response["success"] = False
         response["calendar"] = {
             "status": "failed",
-            "error": str(e),
+            "error": type(e).__name__,
         }
 
         response["errors"].append({
             "module": "calendar",
-            "message": str(e),
+            "message": type(e).__name__,
         })
 
     logger.info("News refresh finished.")
