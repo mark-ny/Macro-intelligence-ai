@@ -137,8 +137,10 @@ def compare_models(rows_by_model):
 
 async def refresh_ensemble():
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat();stored=evaluated=0;errors={}
-    macro=await institutional.get_institutional()
-    indicators={r["series"]:r for r in (await get_indicators())["indicators"]}
+    try:macro=await institutional.get_institutional()
+    except Exception:macro={"financial_regime":"unknown","inflation_regime":"unknown","liquidity_breadth":{"covered":0,"expanding":0,"contracting":0},"checked_at":None}
+    try:indicators={r["series"]:r for r in (await get_indicators())["indicators"]}
+    except Exception:indicators={}
     for asset in ASSET_SYMBOLS:
         try:
             bars=sorted((b for b in await get_stored_bars(asset) if b["datetime"][:10]<today),key=lambda b:b["datetime"])
@@ -159,7 +161,7 @@ async def refresh_ensemble():
             base=await champion.get_latest_decision(asset)
             if not base or base["created_at"][:10]!=today or (now.date()-datetime.fromisoformat(obs).date()).days>7:raise ValueError("Missing fresh champion or market")
             primary_detail=base.get("contributing_factors") or {}
-            if primary_detail.get("model_version")!="price-action-first-v1":raise ValueError("Price-first policy required")
+            if primary_detail.get("model_version")!="price-action-first-v1" or primary_detail.get("observation_date")!=obs:raise ValueError("Fresh price-first policy required")
             primary=base["decision"]
             regime=price_regime([float(b["close"]) for b in bars]);risk=macro["financial_regime"]
             intra=db.table("intraday_prices").select("bar_start,close").eq("asset",asset).order("bar_start",desc=True).limit(16).execute().data

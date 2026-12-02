@@ -63,6 +63,20 @@ def liquidity_context(bars,structure):
     # current structure break in the opposite direction is a conflict.
     return {"side":last["side"] if last else 0 if levels else None,"targets":targets[:3],"sweep":last}
 
+def intraday_structure(rows,now):
+    clean=[]
+    for row in sorted(rows,key=lambda r:r["bar_start"]):
+        stamp=datetime.fromisoformat(row["bar_start"].replace("Z","+00:00"))
+        if stamp+timedelta(minutes=15)>now:continue
+        if clean and stamp-datetime.fromisoformat(clean[-1]["datetime"].replace("Z","+00:00"))!=timedelta(minutes=15):
+            clean=[]
+        candle={"datetime":row["bar_start"],**{k:float(row[k]) for k in ("open","high","low","close")}}
+        if not all(isfinite(candle[k]) and candle[k]>0 for k in ("open","high","low","close")):clean=[];continue
+        clean.append(candle)
+    if len(clean)<16 or now-datetime.fromisoformat(clean[-1]["datetime"].replace("Z","+00:00"))>timedelta(hours=4):return None
+    event=confirmed_structure(clean,window=2,max_age=12)
+    return event["side"] if event else 0
+
 def timeframe_context(bars):
     result={}
     for name,period in (("weekly","1W"),("monthly","1M")):
@@ -112,6 +126,17 @@ async def build_price_decision(asset):
     structure=confirmed_structure(bars[-180:]) if fresh else None
     liq=liquidity_context(bars[-180:],structure) if fresh else {"side":None,"targets":[],"sweep":None}
     tf,tf_detail=timeframe_context(bars) if fresh else (None,{})
+    try:
+        rows=db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(96).execute().data
+        tf_detail["intraday_15m"]=intraday_structure(rows,now)
+    except Exception:tf_detail["intraday_15m"]=None
+    # Lower-timeframe evidence can confirm or weaken, but cannot override a
+    # higher-timeframe conflict. Missing intraday is explicitly unavailable.
+    intra=tf_detail["intraday_15m"]
+    if tf is not None and intra is not None:
+        if tf==0 and intra!=0:tf=0  # no lower-timeframe promotion of neutral HTF
+        elif tf!=0 and intra==-tf:tf=0
+    if structure and any(tf_detail.get(k)==-structure["side"] for k in ("weekly","monthly")):tf=-structure["side"]
     inter=None;inter_detail={};dollar_trend=None
     try:
         code="DTWEXBGS" if asset=="XAUUSD" else "SP500"
