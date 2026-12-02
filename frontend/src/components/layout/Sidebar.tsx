@@ -40,6 +40,8 @@ const NAV_ITEMS = [
   { href: "/ict-workspace", label: "Advanced ICT workspace", icon: CandlestickChart },
   { href: "/research-desk", label: "Research desk", icon: BrainCircuit },
   { href: "/strategy-lab", label: "Strategy laboratory", icon: BarChart3 },
+  { href: "/academy", label: "AI Trading Academy", icon: BrainCircuit },
+  { href: "/market-replay", label: "Market replay", icon: History },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
   { href: "/research-lab", label: "Research & paper portfolio", icon: BarChart3 },
