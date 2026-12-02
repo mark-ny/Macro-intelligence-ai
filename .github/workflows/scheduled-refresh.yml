@@ -96,16 +96,21 @@ jobs:
           # Price history is the only raw directional prerequisite.
           refresh market-data || { echo "::error::Market price refresh failed; directional refresh stopped"; exit 1; }
           failed=0
+          alert_ready=1
           for module in treasury rates dxy news macro-indicators intelligence/institutional intelligence/intraday; do
-            refresh "$module" || { echo "::warning::Context or supplementary feed failed: $module"; failed=1; }
+            refresh "$module" || { echo "::warning::Context or supplementary feed failed: $module"; failed=1; if [ "$module" = "intelligence/intraday" ]; then alert_ready=0; fi; }
           done
           for module in ict top-down; do
             refresh "$module" || { echo "::warning::Supplementary technical module failed: $module"; failed=1; }
           done
           # The primary engine reads completed prices directly. News/other
           # context failures are reported, but never block its execution.
-          refresh ai-decision || failed=1
-          for module in history performance notifications lab/research intelligence/competition intelligence/peers intelligence/desk lab/strategies lab/academy/XAUUSD lab/academy/NQ; do
+          refresh ai-decision || { failed=1; alert_ready=0; }
+          for module in history performance notifications lab/research intelligence/competition intelligence/peers intelligence/desk; do
+            refresh "$module" || { failed=1; if [ "$module" = "intelligence/desk" ]; then alert_ready=0; fi; }
+          done
+          if [ "$alert_ready" = 1 ]; then refresh telegram || failed=1; fi
+          for module in lab/strategies lab/academy/XAUUSD lab/academy/NQ; do
             refresh "$module" || failed=1
           done
           exit "$failed"

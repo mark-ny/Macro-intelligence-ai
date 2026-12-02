@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     openrouter_requests_per_day: int = 45
     openrouter_requests_per_minute: int = 15
 
+    # Server-only Telegram credentials. Disabled until explicitly enabled.
+    telegram_alerts_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
     # Shared secret checked on POST /*/refresh so GitHub Actions (and only
     # GitHub Actions) can trigger background refreshes. Also doubles as the
     # keep-warm ping that stops Render's free web service from sleeping and

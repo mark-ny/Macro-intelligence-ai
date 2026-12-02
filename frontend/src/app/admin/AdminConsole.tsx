@@ -12,6 +12,34 @@ async function adminRequest(path:string,body?:object){
  if(!res.ok)throw new Error("Request failed ("+res.status+")");
  return res.json();
 }
+type TelegramStatus={enabled:boolean;token_configured:boolean;chat_configured:boolean;valid_configuration:boolean;recent:{asset:string;status:string;created_at:string;finished_at:string|null;error_code:string|null;payload:{direction?:string;entry?:number;stop?:number;targets?:{price:number;rr:number}[]}}[]};
+
+function TelegramControls(){
+ const [state,setState]=useState<TelegramStatus|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState("");
+ async function reload(){setState(await adminRequest("/api/telegram/admin/status"))}
+ useEffect(()=>{let active=true;adminRequest("/api/telegram/admin/status").then(v=>{if(active)setState(v)}).catch(()=>{if(active)setNotice("Telegram status unavailable.")});return()=>{active=false}},[]);
+ async function test(){
+   setBusy(true);setNotice("");
+   try {
+      const r=await adminRequest("/api/telegram/admin/test",{});
+      setNotice(r.status==="sent"?"Test message sent. Check your Telegram destination.":r.status==="duplicate"?"Test already sent this UTC hour.":("Test: "+r.status+(r.error_code?" · "+r.error_code:"")));
+      await reload();
+   }catch{setNotice("Unable to confirm delivery. Check the delivery journal before retrying.")}
+   finally{setBusy(false)}
+ }
+ return <section className="rounded border border-border bg-panel p-4 space-y-3">
+ <h2 className="font-display text-lg">Telegram opportunity alerts</h2>
+ <p className="text-xs text-muted">Research-only price-action alerts. Configure credentials in Render, not the browser. Enable alerts only after receiving a test message. Current checks run on the hourly workflow, not a continuous tick feed.</p>
+ <div className="rounded border border-border p-3 text-sm space-y-1"><p>Automatic alerts: {state?state.enabled?"Enabled":"Disabled":"Unknown"}</p><p>Bot token: {state?.token_configured?"Configured":"Missing or unavailable"}</p><p>Destination chat: {state?.chat_configured?"Configured":"Missing or unavailable"}</p><p>Configuration format: {state?.valid_configuration?"Valid":"Not ready"}</p></div>
+ <p className="text-xs text-muted">Render variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ALERTS_ENABLED. A format check does not authenticate the bot.</p>
+ <div className="flex flex-wrap gap-2"><button type="button" disabled={busy||!state?.valid_configuration} onClick={()=>void test()} className="rounded bg-gold px-3 py-2 text-sm text-bg disabled:opacity-50">Send test message</button><button type="button" disabled={busy} onClick={()=>{setBusy(true);reload().catch(()=>setNotice("Unable to load status")).finally(()=>setBusy(false))}} className="rounded border border-border px-3 py-2 text-sm disabled:opacity-50">Refresh status</button></div>
+ <p role="status" className="text-xs text-muted">{notice}</p><h3 className="text-sm font-medium">Recent delivery attempts</h3>
+ {!state?.recent.length?<p className="text-xs text-muted">No delivery attempts recorded.</p>:<div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{["Asset","Created (UTC)","Status","Entry / SL","TPs","Diagnostic"].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{state.recent.map((r,i)=><tr key={r.created_at+r.asset+i} className="border-t border-border"><td className="p-2">{r.asset==="NQ"?"QQQ proxy":r.asset}</td><td>{r.created_at}</td><td>{r.status}</td><td>{r.payload.entry??"—"} / {r.payload.stop??"—"}</td><td>{r.payload.targets?.map(t=>t.price).join(" · ")??"—"}</td><td>{r.error_code??"—"}</td></tr>)}</tbody></table></div>}
+ <p className="text-xs text-muted">Uncertain deliveries are not retried automatically; this prioritizes avoiding duplicate alerts over guaranteed delivery. A sending record without confirmation requires review.</p></section>
+}
+
 export function AdminConsole(){
  const [status,setStatus]=useState<Status|null>(null);
  const [message,setMessage]=useState("");
@@ -39,6 +67,7 @@ export function AdminConsole(){
  <p className="mt-2 text-xs text-muted">Configuration flags do not prove provider authentication. Set credentials in Render; never in this page.</p>
  <h3 className="mt-3 text-sm">Refresh reports</h3>{status.runs.map(r=><p key={r.run_id+r.attempt} className="text-sm">{r.reported_at}: {r.result} · run {r.run_id} / {r.attempt}</p>)}
  <h3 className="mt-3 text-sm">Data sources</h3>{status.data_status.sources.map(s=><p key={s.source} className="text-xs">{s.source}: {s.state} · {s.as_of??"Missing"}</p>)}</>}</section>
+ <TelegramControls/>
  <section className="rounded border border-border bg-panel p-4 space-y-3"><h2 className="font-display text-lg">Sourced economic expectations</h2><p className="text-xs text-muted">Release time is entered in your local timezone. Record the expectation before publication; actuals only after release.</p>
  {Object.entries(event).map(([k,v])=><label className="block text-sm" key={k}>{k.replace(/_/g," ")}<input type={k==="release_at"?"datetime-local":k==="expected"?"number":"text"} step={k==="expected"?"any":undefined} className="block w-full rounded border border-border bg-bg px-2 py-2" value={v} onChange={e=>setEvent({...event,[k]:e.target.value})}/></label>)}
  <button disabled={busy} onClick={()=>submit("expectation")} className="rounded bg-gold text-bg p-2">Record expectation</button>
