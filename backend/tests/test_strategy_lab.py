@@ -31,3 +31,11 @@ def test_gap_through_stop_and_scaled_full_target():
     p.update(result)
     result=fill(p,[bar("2026-12-03",108,110,107,109)],NOW,10000,0)
     assert result["status"]=="closed" and result["state"]["fills"][-1]["price"]>108
+
+def test_capital_ignores_future_realized_pnl_and_reserves_same_day_exit():
+    from app.services.strategy_lab_service import capital_before
+    rows=[{"status":"closed","net_pnl_usd":500,"state":{"entry_date":"2026-12-01","last_date":"2026-12-05","notional":1000}},
+          {"status":"closed","net_pnl_usd":100,"state":{"entry_date":"2026-11-01","last_date":"2026-11-05","notional":800}}]
+    assert capital_before(rows,"2026-12-03")== (10100,1000)
+    assert capital_before(rows,"2026-12-05")== (10100,1000)
+    assert capital_before(rows,"2026-12-06")== (10600,0)

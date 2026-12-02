@@ -126,24 +126,43 @@ def metrics(rows):
             "open":sum(r["status"]=="open" for r in rows),"pending":sum(r["status"]=="pending" for r in rows),
             "cancelled":sum(r["status"]=="cancelled" for r in rows),"reserved_notional":round(sum(float(r.get("state",{}).get("notional",0)) for r in rows if r["status"]=="open"),2)}
 
+def capital_before(rows,date):
+    # A catch-up refresh cannot size an old entry with a later exit.
+    realized=sum(float(r["net_pnl_usd"]) for r in rows if r["status"]=="closed" and (r.get("state") or {}).get("last_date","9999")<date)
+    reserved=0.0
+    for r in rows:
+        st=r.get("state") or {}
+        if st.get("entry_date") and st["entry_date"]<=date and (r["status"]=="open" or (r["status"]=="closed" and st.get("last_date","")>=date)):
+            reserved+=float(st.get("notional",0))
+    return STARTING_CASH+realized,reserved
+
 async def refresh_strategies():
     now=datetime.now(timezone.utc);db=get_supabase();errors={};written=updated=0
     for strategy in STRATEGIES:
         try:
             rows=rows_for(db,strategy)
+            by_asset={asset:clean_bars(await get_stored_bars(asset,days_back=180),now) for asset in ASSET_SYMBOLS}
+            active_by_asset={r["asset"]:r for r in rows if r["status"] in ("pending","open")}
+            # Process all assets in date order. Closed trades from a later
+            # date never contribute capital to an earlier pending entry.
+            timeline=[]
+            for asset,active in active_by_asset.items():
+                bars=by_asset[asset]
+                anchor=active.get("state",{}).get("last_date") or active["generated_at"][:10]
+                if not bars or bars[0]["datetime"]>anchor:continue
+                timeline.extend((b["datetime"],asset,b) for b in bars if b["datetime"]>anchor)
+            for date,asset,bar in sorted(timeline,key=lambda item:(item[0],item[1])):
+                active=active_by_asset[asset]
+                if active["status"] not in ("pending","open"):continue
+                equity,reserved=capital_before(rows,date)
+                change=fill(active,[bar],now,equity,reserved)
+                if change:
+                    saved=db.table("strategy_lab_positions").update({**change,"revision":active["revision"]+1}).eq("id",active["id"]).eq("revision",active["revision"]).execute()
+                    if not saved.data:raise RuntimeError("Concurrent state change")
+                    active.update(saved.data[0]);updated+=1
             for asset in ASSET_SYMBOLS:
-                bars=clean_bars(await get_stored_bars(asset,days_back=180),now)
-                active=next((r for r in rows if r["asset"]==asset and r["status"] in ("pending","open")),None)
-                if active:
-                    # Do not invent fills if retention has lost required bars.
-                    anchor=active.get("state",{}).get("last_date") or active["generated_at"][:10]
-                    if not bars or bars[0]["datetime"]>anchor:continue
-                    summary=metrics(rows)
-                    change=fill(active,bars,now,summary["realized_equity"],summary["reserved_notional"])
-                    if change:
-                        saved=db.table("strategy_lab_positions").update({**change,"revision":active["revision"]+1}).eq("id",active["id"]).eq("revision",active["revision"]).execute()
-                        if saved.data:active.update(saved.data[0]);updated+=1
-                    if active["status"] in ("pending","open"):continue
+                bars=by_asset[asset]
+                if any(r["asset"]==asset and r["status"] in ("pending","open") for r in rows):continue
                 desk=(await get_desk(asset))["latest"]
                 if not desk or desk["generated_at"][:10]!=now.date().isoformat() or not bars or desk["observation_date"]!=bars[-1]["datetime"]:continue
                 report=desk["report"]
