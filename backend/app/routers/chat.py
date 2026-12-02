@@ -57,6 +57,10 @@ async def send_message(request: ChatRequest, http_request: Request):
             [{"role": m.role, "content": m.content} for m in request.messages]
         )
         return {"reply": reply}
+    except chat_service.ChatNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="AI assistant is not configured.") from exc
+    except chat_service.ChatRateLimited as exc:
+        raise HTTPException(status_code=429, detail="AI request quota reached. Try again later.") from exc
     except Exception as exc:
         logger.warning("Chat assistant request failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Chat assistant is temporarily unavailable.") from exc
