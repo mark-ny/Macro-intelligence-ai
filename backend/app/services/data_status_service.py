@@ -32,6 +32,8 @@ async def get_data_status() -> dict:
             query = supabase.table(table).select(field)
             if filter_field:
                 query = query.eq(filter_field, filter_value)
+            if table == "market_prices":
+                query = query.lt(field,now.date().isoformat())
             rows = query.order(field, desc=True).limit(1).execute().data
             status = classify_freshness(rows[0][field] if rows else None, max_age, now)
         except Exception:
