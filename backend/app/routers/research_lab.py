@@ -1,4 +1,6 @@
 from typing import Literal
+from uuid import UUID
+from fastapi import HTTPException
 from datetime import date
 import csv
 import io
@@ -113,3 +115,31 @@ async def learning_report(asset:Literal["XAUUSD","NQ"]="XAUUSD"):
 async def learning_refresh(asset:Literal["XAUUSD","NQ"]):
     from app.services.continuous_learning_service import refresh_learning
     return await refresh_learning(asset)
+
+@router.get("/intraday-learning")
+async def intraday_learning(asset:Literal["XAUUSD","NQ"]="XAUUSD"):
+    from app.services.intraday_learning_service import report
+    return await report(asset)
+
+@router.post("/intraday-learning/{asset}/refresh",dependencies=[Depends(verify_refresh_token)])
+async def intraday_learning_refresh(asset:Literal["XAUUSD","NQ"]):
+    from app.services.intraday_learning_service import refresh
+    return await refresh(asset)
+
+class ShadowReview(BaseModel):
+    operation:Literal["select","rollback"]
+    cohort_id:UUID|None=None
+    note:str=Field(min_length=8,max_length=500)
+    expected_revision:int=Field(ge=0)
+
+@router.get("/shadow-model")
+async def shadow_model(asset:Literal["XAUUSD","NQ"]="XAUUSD"):
+    from app.services.shadow_model_service import shadow_status
+    return await shadow_status(asset)
+
+@router.post("/admin/shadow-model/{asset}",dependencies=[Depends(verify_admin)])
+async def shadow_review(asset:Literal["XAUUSD","NQ"],payload:ShadowReview):
+    from app.services.shadow_model_service import review
+    if len(payload.note.strip())<8 or (payload.operation=="select" and payload.cohort_id is None):raise HTTPException(422,"Complete review details")
+    try:return review(asset,**payload.model_dump())
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None

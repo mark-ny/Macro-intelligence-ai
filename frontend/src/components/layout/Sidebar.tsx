@@ -43,6 +43,7 @@ const NAV_ITEMS = [
   { href: "/strategy-lab", label: "Strategy laboratory", icon: BarChart3 },
   { href: "/academy", label: "AI Trading Academy", icon: BrainCircuit },
   { href: "/continuous-learning", label: "Continuous learning", icon: BrainCircuit },
+  { href: "/intraday-research", label: "Intraday strategy research", icon: CandlestickChart },
   { href: "/market-replay", label: "Market replay", icon: History },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
@@ -84,7 +85,7 @@ export function Sidebar() {
       )}
 
       <nav
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-border bg-panel transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col border-r border-border bg-panel transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -112,9 +113,9 @@ export function Sidebar() {
                 <Link
                   href={href}
                   onClick={() => setOpen(false)}
-                  className={`flex items-center gap-3 rounded px-3 py-2 text-sm transition-colors ${
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-gold/10 text-gold"
+                      ? "border-l-2 border-gold bg-gold/10 text-gold"
                       : "text-muted hover:bg-white/5 hover:text-ink"
                   }`}
                 >

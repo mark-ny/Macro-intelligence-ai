@@ -15,6 +15,9 @@ def test_admin_and_refresh_protected():
     assert client.post("/api/telegram/reports/refresh").status_code==401
     assert client.post("/api/telegram/webhook",json={}).status_code==401
     assert client.post("/api/lab/continuous-learning/NQ/refresh").status_code==401
+    assert client.post("/api/intelligence/fast-scan/refresh").status_code==401
+    assert client.post("/api/lab/intraday-learning/NQ/refresh").status_code==401
+    assert client.post("/api/lab/admin/shadow-model/NQ",json={"operation":"rollback","note":"test review","expected_revision":0}).status_code==401
     result=client.get("/api/health")
     assert result.status_code==200
     assert result.headers["x-content-type-options"]=="nosniff"

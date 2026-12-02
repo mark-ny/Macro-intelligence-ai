@@ -83,6 +83,7 @@ def opportunity(asset,desk,primary,daily_date,rows,now):
 def message(signal):
     targets="\n".join(f"TP{i}: {t['price']:.2f} ({t['rr']:.2f}R)" for i,t in enumerate(signal["targets"],1))
     limit="Maximum long entry" if signal["direction"]=="long" else "Minimum short entry"
+    confirmation_note="Completed 5m directional confirmation observed.\n" if signal.get("confirmation") else ""
     return (f"MACRO INTELLIGENCE AI | PRICE-ACTION SETUP\n\n"
             f"{signal['instrument']} | {signal['direction'].upper()}\n"
             f"Entry reference: {signal['entry']:.2f}\nSL / invalidation: {signal['stop']:.2f}\n{targets}\n"
@@ -90,6 +91,7 @@ def message(signal):
             f"Setup grade: {signal['grade']} ({signal['score']}/100 heuristic)\n"
             f"Observed quote: {signal['quote_at']}\nReview before: {signal['expires_at']}\n"
             f"Evidence: {', '.join(signal['support'])}\nModel evidence: {signal['model_status']}\n\n"
+            f"{confirmation_note}"
             "Conditional research alert, not a live order. Verify the current price, spread, instrument and risk before acting. "
             "Price can move before delivery; cancel the idea if SL or TP1 has already been reached. No guaranteed return.\n"
             "https://macro-intelligence-ai.vercel.app/research-desk")
@@ -120,12 +122,12 @@ async def deliver(key,asset,payload,body,token,chat):
     if not saved.data:return "unknown","DeliveryRecordNotUpdated"
     return status,error
 
-async def refresh_alerts():
+async def refresh_alerts(asset_filter=None,require_5m=False):
     enabled,token,chat=configuration()
     if not enabled:return {"state":"disabled","sent":0,"asset_errors":{}}
     if not valid_config(token,chat):return {"state":"configuration_required","sent":0,"asset_errors":{"telegram":"InvalidConfiguration"}}
     db=get_supabase();now=datetime.now(timezone.utc);sent=0;skipped={};errors={}
-    for asset in ASSET_SYMBOLS:
+    for asset in (ASSET_SYMBOLS if asset_filter is None else asset_filter):
         try:
             desk=(await get_desk(asset))["latest"]
             primary=await get_latest_decision(asset)
@@ -134,6 +136,11 @@ async def refresh_alerts():
             rows=db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(96).execute().data
             signal=opportunity(asset,desk,primary,max(dates) if dates else None,rows,now)
             if not signal:skipped[asset]="no_qualified_fresh_setup";continue
+            if require_5m:
+                from app.services.fast_scan_service import confirmation
+                five=db.table("entry_confirmation_bars").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(3).execute().data
+                if not confirmation(five,signal,now):skipped[asset]="no_five_minute_confirmation";continue
+                signal["confirmation"]="completed_5m_directional_break"
             key="setup:v1:"+asset+":"+signal["observation_date"]
             from app.services.signal_lifecycle_service import destination_hash,register_signal
             payload={**signal,"destination_hash":destination_hash(token,chat)}

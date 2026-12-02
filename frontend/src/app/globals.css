@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-display: "Inter", system-ui, sans-serif;
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
@@ -17,27 +17,27 @@
    whole app theme-aware — no other component needed to change for this. */
 :root,
 [data-theme="dark"] {
-  --color-bg: 11 14 20;
-  --color-panel: 18 22 31;
-  --color-border: 35 40 56;
-  --color-ink: 232 227 216;
-  --color-muted: 139 147 167;
-  --color-gold: 201 162 39;
-  --color-steel: 76 143 192;
-  --color-positive: 91 140 90;
-  --color-negative: 179 80 58;
+  --color-bg: 8 13 22;
+  --color-panel: 15 23 36;
+  --color-border: 34 48 66;
+  --color-ink: 226 234 245;
+  --color-muted: 148 163 184;
+  --color-gold: 56 189 248;
+  --color-steel: 96 165 250;
+  --color-positive: 45 212 160;
+  --color-negative: 251 113 133;
 }
 
 [data-theme="light"] {
-  --color-bg: 246 244 239;
+  --color-bg: 241 245 249;
   --color-panel: 255 255 255;
-  --color-border: 222 217 204;
+  --color-border: 203 213 225;
   --color-ink: 27 30 36;
   --color-muted: 100 107 122;
-  --color-gold: 150 117 28;
+  --color-gold: 3 105 161;
   --color-steel: 43 102 144;
-  --color-positive: 63 107 62;
-  --color-negative: 140 59 40;
+  --color-positive: 4 120 87;
+  --color-negative: 190 18 60;
 }
 
 body {
@@ -55,3 +55,8 @@ body {
   background-color: rgb(var(--color-gold));
   color: rgb(var(--color-bg));
 }
+
+/* Shared terminal treatment; retains accessible light/dark tokens. */
+main section.rounded.border { border-radius: .65rem; }
+button:focus-visible,a:focus-visible,select:focus-visible { outline: 2px solid rgb(var(--color-gold)); outline-offset: 2px; }
+* { scrollbar-color: rgb(var(--color-border)) rgb(var(--color-bg)); scrollbar-width: thin; }

@@ -46,3 +46,7 @@ services:
         value: "false"
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
+      - key: FAST_SCAN_ENABLED
+        value: "false"
+      - key: FAST_SCAN_5M_ENABLED
+        value: "false"

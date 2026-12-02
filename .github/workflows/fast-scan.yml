@@ -1,0 +1,32 @@
+name: Supplemental opportunity scan
+on:
+  schedule:
+    - cron: "17,32,47 * * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macro-data-refresh
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
+    steps:
+      - name: Scan completed prices within configured budget
+        run: |
+          set -eu
+          test "${#REFRESH_TOKEN}" -ge 32
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 180 -X POST "https://macro-intelligence-ai-backend.onrender.com/api/intelligence/fast-scan/refresh" -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json
+          python - <<'PY'
+          import json
+          def failed(v):
+              if isinstance(v,dict):
+                  return any((k.endswith("_errors") and bool(x)) or failed(x) for k,x in v.items())
+              return isinstance(v,list) and any(failed(x) for x in v)
+          d=json.load(open("response.json"))
+          print("Scan state:",d.get("state","unknown"))
+          if failed(d):raise SystemExit("Supplemental scan reported errors")
+          PY
