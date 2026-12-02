@@ -83,6 +83,7 @@ def opportunity(asset,desk,primary,daily_date,rows,now):
 def message(signal):
     targets="\n".join(f"TP{i}: {t['price']:.2f} ({t['rr']:.2f}R)" for i,t in enumerate(signal["targets"],1))
     limit="Maximum long entry" if signal["direction"]=="long" else "Minimum short entry"
+    confirmation_note="Completed 5m directional confirmation observed.\n" if signal.get("confirmation") else ""
     return (f"MACRO INTELLIGENCE AI | PRICE-ACTION SETUP\n\n"
             f"{signal['instrument']} | {signal['direction'].upper()}\n"
             f"Entry reference: {signal['entry']:.2f}\nSL / invalidation: {signal['stop']:.2f}\n{targets}\n"
@@ -90,6 +91,7 @@ def message(signal):
             f"Setup grade: {signal['grade']} ({signal['score']}/100 heuristic)\n"
             f"Observed quote: {signal['quote_at']}\nReview before: {signal['expires_at']}\n"
             f"Evidence: {', '.join(signal['support'])}\nModel evidence: {signal['model_status']}\n\n"
+            f"{confirmation_note}"
             "Conditional research alert, not a live order. Verify the current price, spread, instrument and risk before acting. "
             "Price can move before delivery; cancel the idea if SL or TP1 has already been reached. No guaranteed return.\n"
             "https://macro-intelligence-ai.vercel.app/research-desk")
