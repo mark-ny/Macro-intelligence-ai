@@ -103,3 +103,8 @@ async def refresh_desk():
 async def terminal(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
     from app.services.terminal_service import terminal as build_terminal
     return await build_terminal(asset)
+
+@router.get("/intraday-models")
+async def intraday_models(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    from app.services.intraday_models_service import get_models
+    return await get_models(asset)
