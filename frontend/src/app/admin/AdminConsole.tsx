@@ -56,6 +56,27 @@ function LifecycleControls(){
  }
  return <section className="space-y-3 rounded border border-border bg-panel p-4"><h2 className="font-display text-lg">Telegram lifecycle & commands</h2><p className="text-xs text-muted">Track entry-zone touches, TP milestones, stop levels, break-even review, expiry and ambiguous coverage. These are observations, not confirmed fills. Optional digests: TELEGRAM_REPORTS_ENABLED=true. Private-chat commands require a numeric personal chat ID and TELEGRAM_WEBHOOK_SECRET (32+ URL-safe characters).</p><div className="flex flex-wrap gap-2"><button disabled={busy||!data?.configured} onClick={()=>void action(true)} className="rounded border border-gold px-3 py-2 text-xs text-gold">Register private-chat commands</button><button disabled={busy} onClick={()=>void action(false)} className="rounded border border-border px-3 py-2 text-xs">Refresh lifecycle</button></div><p role="status" className="text-xs text-muted">{notice}</p><p className="text-xs text-muted">Commands: /signals, /bias, /performance, /status. Registration replaces the webhook for this bot and discards pending updates. Only the configured private chat may request data.</p>{!data?.signals.length?<p className="text-xs text-muted">No confirmed-delivery lifecycle records for the current destination.</p>:data.signals.map(r=><details key={r.signal_key} className="rounded border border-border p-3"><summary className="cursor-pointer text-sm">{r.state.signal.instrument} · {r.state.signal.direction} · {r.status.replace(/_/g," ")}</summary><p className="mt-2 text-xs">Reference {r.state.signal.entry} · Entry limit {r.state.signal.entry_limit} · SL {r.state.signal.stop} · {r.state.targets_hit}/{r.state.signal.targets.length} targets observed</p>{r.state.events.map((ev,i)=><p key={i} className="mt-1 text-xs text-muted">{ev.at} · {ev.code.replace(/_/g," ")} {ev.price??""}</p>)}<p className="mt-1 text-xs text-muted">Updated {r.updated_at}</p></details>)}</section>
 }
+type ShadowStatus={asset:string;revision:number;selected_cohort:string|null;previous_cohort:string|null;candidates:{id:string;observation_date:string;eligible:boolean}[];shadow_output:{direction:string;as_of:string}|null};
+function ShadowControls(){
+ const [asset,setAsset]=useState("XAUUSD");
+ const [state,setState]=useState<ShadowStatus|null>(null);
+ const [chosen,setChosen]=useState("");
+ const [note,setNote]=useState("");
+ const [busy,setBusy]=useState(false);
+ const [message,setMessage]=useState("");
+ useEffect(()=>{let active=true;fetch(BASE+"/api/lab/shadow-model?asset="+asset,{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Unavailable");return r.json()}).then(r=>{if(active)setState(r)}).catch(()=>{if(active)setMessage("Shadow registry unavailable")});return()=>{active=false}},[asset]);
+ async function submit(operation:"select"|"rollback"){
+   if(!state||state.asset!==asset||note.trim().length<8)return;
+   setBusy(true);setMessage("");
+   try {
+      await adminRequest("/api/lab/admin/shadow-model/"+asset,{operation,cohort_id:operation==="select"?chosen:null,note,expected_revision:state.revision});
+      const r=await fetch(BASE+"/api/lab/shadow-model?asset="+asset,{cache:"no-store"});if(!r.ok)throw Error("Unavailable");
+      setState(await r.json());setChosen("");setNote("");setMessage("Review recorded. Production policy unchanged.");
+   }catch(e){setMessage(e instanceof Error?e.message:"Review failed")}
+   finally{setBusy(false)}
+ }
+ return <section className="space-y-3 rounded-xl border border-border bg-panel p-4"><h2 className="font-display text-lg">Evidence-gated shadow model registry</h2><p className="text-xs text-muted">Research selection only. Requires positive cost-adjusted independent forward results against baseline, adequate exposure and drawdown gate. No live promotion.</p><select aria-label="Shadow model asset" className="rounded border border-border bg-bg p-2 text-xs" value={asset} disabled={busy} onChange={e=>{setAsset(e.target.value);setState(null);setChosen("");setNote("")}}><option value="XAUUSD">Gold</option><option value="NQ">QQQ proxy</option></select><p className="text-xs">Selected: {state?.selected_cohort??"None"} · Revision {state?.revision??0}</p><p className="text-xs text-muted">Research output: {state?.shadow_output?state.shadow_output.direction+" · "+state.shadow_output.as_of:"Unavailable or not selected"}</p><select aria-label="Eligible frozen cohort" className="block w-full rounded border border-border bg-bg p-2 text-xs" value={chosen} onChange={e=>setChosen(e.target.value)}><option value="">Choose eligible cohort</option>{state?.candidates.filter(r=>r.eligible).map(r=><option key={r.id} value={r.id}>{r.observation_date} · {r.id.slice(0,8)}</option>)}</select><input aria-label="Review note" value={note} maxLength={500} onChange={e=>setNote(e.target.value)} placeholder="Independent review note (8+ characters)" className="w-full rounded border border-border bg-bg p-2 text-sm"/><div className="flex gap-2"><button disabled={busy||!state||!chosen||note.trim().length<8} onClick={()=>void submit("select")} className="rounded bg-gold px-3 py-2 text-xs text-bg disabled:opacity-40">Select shadow model</button><button disabled={busy||!state?.selected_cohort||note.trim().length<8} onClick={()=>void submit("rollback")} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-40">Rollback selection</button></div><p role="status" className="text-xs text-muted">{message}</p></section>
+}
 export function AdminConsole(){
  const [status,setStatus]=useState<Status|null>(null);
  const [message,setMessage]=useState("");
@@ -85,6 +106,7 @@ export function AdminConsole(){
  <h3 className="mt-3 text-sm">Data sources</h3>{status.data_status.sources.map(s=><p key={s.source} className="text-xs">{s.source}: {s.state} · {s.as_of??"Missing"}</p>)}</>}</section>
  <TelegramControls/>
  <LifecycleControls/>
+ <ShadowControls/>
  <section className="rounded border border-border bg-panel p-4 space-y-3"><h2 className="font-display text-lg">Sourced economic expectations</h2><p className="text-xs text-muted">Release time is entered in your local timezone. Record the expectation before publication; actuals only after release.</p>
  {Object.entries(event).map(([k,v])=><label className="block text-sm" key={k}>{k.replace(/_/g," ")}<input type={k==="release_at"?"datetime-local":k==="expected"?"number":"text"} step={k==="expected"?"any":undefined} className="block w-full rounded border border-border bg-bg px-2 py-2" value={v} onChange={e=>setEvent({...event,[k]:e.target.value})}/></label>)}
  <button disabled={busy} onClick={()=>submit("expectation")} className="rounded bg-gold text-bg p-2">Record expectation</button>

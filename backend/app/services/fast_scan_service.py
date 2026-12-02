@@ -1,6 +1,6 @@
 """Optional quota-bounded supplemental scans, sharing workflow concurrency.
-One claim per asset, resolution and UTC quarter-hour. At most 120 extra
-requests per UTC day by the session/slot policy (not an account-wide cap).
+One claim per asset, resolution and UTC quarter-hour. Atomic SQL claims
+limit this supplemental scanner to 120 requests per UTC day, not account-wide.
 5m confirmation is optional; no LLM calls or extra paid subscriptions.
 """
 from datetime import datetime,timezone,timedelta
@@ -61,10 +61,8 @@ def confirmation(rows,signal,now):
 
 async def fetch_claim(asset,resolution,now,client):
     db=get_supabase();slot=scan_slot(now).isoformat();day=now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat()
-    count=db.table("fast_scan_claims").select("slot",count="exact").gte("slot",day).limit(1).execute().count or 0
-    if count>=DAILY_LIMIT:return "budget_exhausted"
-    claim=db.table("fast_scan_claims").upsert({"slot":slot,"asset":asset,"resolution":resolution},on_conflict="slot,asset,resolution",ignore_duplicates=True).execute()
-    if not claim.data:return "already_claimed"
+    claim=db.rpc("claim_fast_scan",{"p_slot":slot,"p_asset":asset,"p_resolution":resolution}).execute()
+    if claim.data is not True:return "budget_exhausted_or_claimed"
     status="failed";diagnostic=None
     try:
         r=await client.get(TIME_SERIES_URL,params={"symbol":ASSET_SYMBOLS[asset],"interval":resolution,"timezone":"UTC","outputsize":96},
@@ -97,8 +95,8 @@ async def refresh():
                 ready.append(asset)
                 if s.fast_scan_5m_enabled:
                     five=await fetch_claim(asset,"5min",now,client);results[asset+"_5m"]=five
-                    if five not in ("ok","already_claimed","budget_exhausted"):errors[asset+"_5m"]=five
-            elif result not in ("already_claimed","budget_exhausted"):errors[asset]=result
+                    if five not in ("ok","budget_exhausted_or_claimed"):errors[asset+"_5m"]=five
+            elif result not in ("budget_exhausted_or_claimed",):errors[asset]=result
     clear_cache()
     alerts=await refresh_alerts(asset_filter=ready,require_5m=s.fast_scan_5m_enabled) if ready else {}
     lifecycle=await refresh_lifecycles() if ready else {}
