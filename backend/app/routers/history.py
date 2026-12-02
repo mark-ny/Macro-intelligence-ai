@@ -11,7 +11,7 @@ async def outcomes(asset: str = Query("XAUUSD", pattern="^(XAUUSD|NQ)$"), limit:
     try:
         return await history_service.get_outcomes(asset=asset, limit=limit)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load outcomes: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load outcomes") from exc
 
 
 @router.get("/win-rate")
@@ -19,7 +19,7 @@ async def win_rate(asset: str = Query("XAUUSD", pattern="^(XAUUSD|NQ)$")):
     try:
         return await history_service.get_win_rate(asset=asset)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load win rate: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load win rate") from exc
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_token)])

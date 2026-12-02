@@ -15,7 +15,7 @@ async def big_picture(asset: str = Query("XAUUSD", pattern=ASSET_PATTERN)):
     try:
         return await big_picture_service.get_big_picture_summary(asset=asset)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load big-picture view: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load big-picture view") from exc
 
 
 @router.get("/intermediate")
@@ -25,7 +25,7 @@ async def intermediate(asset: str = Query("XAUUSD", pattern=ASSET_PATTERN)):
     try:
         return await intermediate_service.get_intermediate_summary(asset=asset)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load intermediate view: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load intermediate view") from exc
 
 
 @router.get("/short-term")
@@ -35,7 +35,7 @@ async def short_term(asset: str = Query("XAUUSD", pattern=ASSET_PATTERN)):
     try:
         return await short_term_service.get_short_term_summary(asset=asset)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load short-term view: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load short-term view") from exc
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_token)])

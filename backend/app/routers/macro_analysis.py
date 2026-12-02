@@ -10,4 +10,4 @@ async def open_float(asset: str = Query("XAUUSD", pattern="^(XAUUSD|NQ)$")):
     try:
         return await open_float_service.get_open_float_analysis(asset)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to compute Open Float analysis: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to compute Open Float analysis") from exc
