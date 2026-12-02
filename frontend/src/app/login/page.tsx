@@ -13,9 +13,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState(false);
   const [currentEmail, setCurrentEmail] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("reset") === "success") {
+      setResetSuccess(true);
+      window.history.replaceState(window.history.state, "", "/login");
+    }
     const supabase = createClient();
     supabase.auth.getUser().then(({ data }) => setCurrentEmail(data.user?.email ?? null));
   }, []);
@@ -72,6 +77,7 @@ export default function LoginPage() {
   return (
     <div className="mx-auto max-w-sm">
       <h1 className="font-display text-2xl font-medium text-ink">Log in</h1>
+      {resetSuccess && <p role="status" className="mt-3 text-sm text-positive">Password updated. Log in with your new password.</p>}
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <FormField label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
         <FormField

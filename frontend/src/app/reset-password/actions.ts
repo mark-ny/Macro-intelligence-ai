@@ -1,5 +1,6 @@
 "use server";
 import {cookies} from "next/headers";
+import {redirect} from "next/navigation";
 import {createClient} from "@/lib/supabase/server";
 import {passwordPolicy,hasKnownExposure} from "@/lib/password-safety.mjs";
 
@@ -30,6 +31,6 @@ export async function resetPassword(password:string,confirmation:string):Promise
     }catch{
       try{await client.auth.signOut({scope:"local"});}catch{}
     }
-    return {ok:true,message:"Password updated. Log in using your new password."};
   }catch{return fail("Password recovery is temporarily unavailable. Please try again.");}
+  redirect("/login?reset=success");
 }
