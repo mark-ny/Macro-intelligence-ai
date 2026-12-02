@@ -83,7 +83,18 @@ export interface PaperPortfolio {
  starting_cash:number;realized_pnl:number;realized_equity:number;reserved_notional:number;closed_count:number;methodology:string;
  positions:{id:string;asset:string;direction:string;status:string;generated_at:string;entry_date:string|null;exit_date:string|null;entry_price:number|null;exit_price:number|null;net_pnl_usd:number|null}[];
 }
+export interface ReinforcementModel {
+ asset:string;model_version:string;run_date:string;observation_date:string;training_samples:number;validation_samples:number;forecast:string;
+ metrics:{evaluated:number;folds:number;turnover_units:number;mean_net_return_pct:number|null;baseline_mean_net_return_pct:number|null;additive_drawdown_pct:number|null;baseline_additive_drawdown_pct:number|null;cost_per_turnover_pct:number;status:string;methodology:string};
+}
+export interface ModelEvidence {
+ asset:string;recorded:number;matured:number;non_overlapping:number;minimum_windows:number;
+ candidate_mean_net_pct:number|null;baseline_mean_net_pct:number|null;mean_paired_difference_pct:number|null;descriptive_lower_bound_pct:number|null;
+ status:string;automatic_promotion:boolean;cost_pct:number;methodology:string;
+}
 export const api = {
+  reinforcementModel:(asset:string)=>apiGet<ReinforcementModel>(`/api/lab/reinforcement?asset=${asset}`,300),
+  modelEvidence:(asset:string)=>apiGet<ModelEvidence>(`/api/lab/evidence?asset=${asset}`,120),
   adaptiveModel:(asset:string)=>apiGet<AdaptiveModel>(`/api/lab/models?asset=${asset}`,300),
   paperPortfolio:()=>apiGet<PaperPortfolio>("/api/lab/paper",120),
   intelligenceMacro:()=>apiGet<IntelligenceMacro>("/api/intelligence/macro",300),
