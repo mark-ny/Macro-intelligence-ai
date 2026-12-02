@@ -73,6 +73,14 @@ def completed_daily_values(values, as_of=None):
     return [by_date[d] for d in sorted(by_date)]
 
 
+def daily_request_params(symbol, outputsize, api_key, now):
+    # Twelve Data daily dates follow market-local time. Its end_date
+    # boundary is exclusive. Bound the request before today's UTC date;
+    # the response validator independently rejects future dates.
+    return {"symbol":symbol,"interval":"1day","outputsize":outputsize,
+            "end_date":now.date().isoformat(),"apikey":api_key}
+
+
 async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
     settings = get_settings()
     if not settings.twelvedata_api_key:
@@ -80,15 +88,11 @@ async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
     if asset not in ASSET_SYMBOLS:
         raise ValueError(f"Unknown asset '{asset}'. Valid: {sorted(ASSET_SYMBOLS)}")
 
+    now = datetime.now(timezone.utc)
     async with httpx.AsyncClient(timeout=20.0) as client:
         response = await client.get(
             TIME_SERIES_URL,
-            params={
-                "symbol": ASSET_SYMBOLS[asset],
-                "interval": "1day",
-                "outputsize": outputsize,
-                "apikey": settings.twelvedata_api_key,
-            },
+            params=daily_request_params(ASSET_SYMBOLS[asset],outputsize,settings.twelvedata_api_key,now),
         )
         response.raise_for_status()
         payload = response.json()
@@ -99,7 +103,7 @@ async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
         code = payload.get("code")
         raise MarketFeedError("ProviderRateLimited" if code in (429,"429") else "ProviderRejectedRequest")
 
-    return completed_daily_values(payload.get("values"))
+    return completed_daily_values(payload.get("values"),now)
 
 
 def validate_daily_bars(bars: list[dict], as_of: datetime | None = None) -> None:

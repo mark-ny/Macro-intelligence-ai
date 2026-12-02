@@ -51,3 +51,12 @@ def test_incremental_overlap_and_bootstrap():
     require_overlap([BAR],"2026-01-09",True)
     with pytest.raises(MarketFeedError,match="MissingRecentHistoryOverlap"):
         require_overlap([BAR],"2026-01-08",True)
+
+
+def test_daily_request_has_explicit_completed_date_boundary():
+    from app.services.market_data_service import daily_request_params
+    now=datetime(2026,12,2,20,15,tzinfo=timezone.utc)
+    params=daily_request_params("XAU/USD",60,"test",now)
+    assert params["end_date"]=="2026-12-02"
+    assert params["interval"]=="1day" and params["outputsize"]==60
+    assert params["symbol"]=="XAU/USD"
