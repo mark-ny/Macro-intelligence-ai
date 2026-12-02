@@ -73,6 +73,23 @@ jobs:
           if not isinstance(data, dict):
               sys.exit("Unexpected response format for " + sys.argv[1])
           if failed(data):
+              # Print only validated short identifier keys and exception class names.
+              # Never print arbitrary upstream response text or URLs.
+              import re
+              def diagnostics(value, prefix=""):
+                  if not isinstance(value, dict):
+                      return
+                  for key, item in value.items():
+                      if not re.fullmatch(r"[A-Za-z0-9_/-]{1,80}", key):
+                          continue
+                      path = prefix + key
+                      if key.endswith("_errors") and isinstance(item, dict):
+                          for name, error in item.items():
+                              if re.fullmatch(r"[A-Za-z0-9_+./-]{1,40}", name) and isinstance(error, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", error):
+                                  print(f"{path}: {name}: {error}")
+                      elif isinstance(item, dict):
+                          diagnostics(item, path + ".")
+              diagnostics(data)
               sys.exit("Refresh module " + sys.argv[1] + " reported provider/module errors")
           PY
           }
