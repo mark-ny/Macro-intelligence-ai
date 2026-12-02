@@ -89,6 +89,10 @@ async def academy_status(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
 async def refresh_academy():
     return await academy.refresh_academy()
 
+@router.post("/academy/{asset}/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_academy_asset(asset:Literal["XAUUSD","NQ"]):
+    return await academy.refresh_academy(asset)
+
 @router.get("/replay/range")
 async def replay_range(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
     return await replay.replay_range(asset)

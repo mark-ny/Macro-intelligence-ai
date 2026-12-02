@@ -13,11 +13,11 @@ VERSION="historical-price-replay-v1"
 WARMUP=180
 MAX_STEPS=90
 
-def thesis(bars):
+def thesis(bars,*,confirmed=None):
     """All inputs, including swing confirmation, are prefix-local."""
     if len(bars)<WARMUP:return {"bias":"neutral","guard":"insufficient_warmup","structure":None,"targets":[],"score":0,"coverage":0}
     history=bars[-180:]
-    structure=confirmed_structure(history)
+    structure=confirmed if confirmed is not None else confirmed_structure(history)
     liq=liquidity_context(history,structure)
     tf,details=timeframe_context(bars[-800:])
     if structure and any(v==-structure["side"] for v in details.values()):tf=-structure["side"]
@@ -42,12 +42,28 @@ def replay_step(bars,start,index,strategy="structure_target_v1"):
             "bars":visible,"analysis":analysis,"events":events[-8:],"zones":zones[-8:],"simulation":visible_sim,
             "methodology":"Completed daily price-only replay. Macro, news, learned models and unavailable historical peers are not backfilled. No future candles included."}
 
-def simulate(bars,first,last,strategy="structure_target_v1",allow_terminal_pending=False):
+def simulation_thesis(bars,i,cache):
+    """Compute only potentially directional prefixes, once per shared segment.
+
+    Neutral without confirmed structure is guaranteed by policy. This
+    shortcut changes neither the policy nor the detailed interactive thesis.
+    Cache scope is one immutable bar sequence and one evaluation segment.
+    """
+    if i not in cache:
+        if i+1<WARMUP:
+            cache[i]=None
+        else:
+            structure=confirmed_structure(bars[max(0,i-179):i+1])
+            cache[i]=thesis(bars[:i+1],confirmed=structure) if structure else None
+    return cache[i]
+
+def simulate(bars,first,last,strategy="structure_target_v1",allow_terminal_pending=False,analysis_cache=None):
     """Non-overlapping positions, close t decision, next bar open entry.
     The test segment starts flat and does not force close at an arbitrary
     terminal price; unresolved positions are explicitly counted.
     """
     equity=STARTING_CASH;trades=[];active=None;cancelled=0;signals=0
+    cache={} if analysis_cache is None else analysis_cache
     for i in range(first,last):
         b=bars[i];now=datetime.fromisoformat(b["datetime"]).replace(tzinfo=timezone.utc)
         if active:
@@ -61,8 +77,8 @@ def simulate(bars,first,last,strategy="structure_target_v1",allow_terminal_pendi
         # Fixed historical evaluation reserves the last HORIZON bars for exits.
         # Interactive replay cannot know its ultimate endpoint; it allows pending trades.
         if not allow_terminal_pending and i+HORIZON>=last:continue
-        t=thesis(bars[:i+1])
-        if t["bias"]=="neutral" or not t["structure"] or not t["targets"]:continue
+        t=simulation_thesis(bars,i,cache)
+        if not t or t["bias"]=="neutral" or not t["structure"] or not t["targets"]:continue
         if strategy=="displacement_v1":
             events=structure_events(bars[max(0,i-179):i+1])
             if not events or events[-1]["side"]!=t["structure"]["side"] or not (events[-1]["displacement"] or {}).get("strong"):continue
@@ -78,7 +94,8 @@ async def get_replay(asset,date,index,strategy="structure_target_v1"):
     start=next((i for i,b in enumerate(bars) if b["datetime"]>=date),None)
     if start is None:return {"state":"end","index":index}
     if start<WARMUP-1:return {"state":"insufficient_warmup","index":index,"earliest_start":bars[WARMUP-1]["datetime"] if len(bars)>=WARMUP else None}
-    return replay_step(bars,start,index,strategy)
+    import asyncio
+    return await asyncio.to_thread(replay_step,bars,start,index,strategy)
 
 @ttl_cache(seconds=300)
 async def replay_range(asset):

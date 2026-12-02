@@ -158,7 +158,7 @@ def resample_bars(bars: list[dict], period: str) -> list[dict]:
 
     groups: dict[tuple, list[dict]] = _defaultdict(list)
     for bar in bars:
-        date = datetime.strptime(bar["datetime"][:10], "%Y-%m-%d")
+        date = datetime.fromisoformat(bar["datetime"][:10])
         groups[key_fn(date)].append(bar)
 
     resampled = []

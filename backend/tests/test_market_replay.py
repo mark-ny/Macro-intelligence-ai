@@ -20,3 +20,32 @@ def test_replay_simulation_reveals_only_observed_outcomes():
     assert r["simulation"]["realized_equity"]==10000
     assert r["simulation"]["journal"]==[]
     assert r["simulation"]["active"] is None
+
+def test_shared_simulation_cache_preserves_results(monkeypatch):
+    from app.services import market_replay_service as r
+    from math import sin
+    data=bars(850)
+    for i,b in enumerate(data):
+        p=100+i*.03+6*sin(i/6)+3*sin(i/17)
+        b.update(open=p,close=p,high=p+1,low=p-1)
+    # Compare cached and uncached strategy runs against the original full
+    # prefix calculation. Directional choices, fills and equity must match.
+    expected={s:r.simulate(data,180,400,s) for s in r.STRATEGIES}
+    original=r.simulation_thesis
+    def full(b,i,cache):
+        return r.thesis(b[:i+1])
+    monkeypatch.setattr(r,"simulation_thesis",full)
+    assert {s:r.simulate(data,180,400,s) for s in r.STRATEGIES}==expected
+    monkeypatch.setattr(r,"simulation_thesis",original)
+    shared={}
+    assert {s:r.simulate(data,180,400,s,analysis_cache=shared) for s in r.STRATEGIES}==expected
+    assert len(shared)<=220
+
+def test_no_structure_shortcut_skips_expensive_timeframes(monkeypatch):
+    from app.services import market_replay_service as r
+    def forbidden(*args,**kwargs):raise AssertionError("No confirmed structure")
+    monkeypatch.setattr(r,"thesis",forbidden)
+    data=bars(300)
+    cache={}
+    assert r.simulate(data,180,290,analysis_cache=cache)["signals"]==0
+    assert cache and all(v is None for v in cache.values())
