@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 * * * *"
   workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/scheduled-refresh.yml"
 
 permissions:
   contents: read
@@ -15,11 +20,27 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       BACKEND_URL: https://macro-intelligence-ai-backend.onrender.com
       REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
     steps:
+      - name: Verify deployed backend commit
+        if: github.event_name == 'push'
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --connect-timeout 10 --max-time 20 "${BACKEND_URL%/}/api/health" -o health.json &&
+              python -c 'import json,os; d=json.load(open("health.json")); assert d.get("status")=="ok" and d.get("commit")==os.environ["EXPECTED_COMMIT"]'; then
+              echo "Verified expected production backend commit"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Expected backend commit was not observed; refresh was not started"
+          exit 1
       - name: Refresh modules and validate responses
         run: |
           set -eu
@@ -30,7 +51,7 @@ jobs:
             curl --fail --silent --show-error --connect-timeout 30 --max-time 180 \
               -X POST "${BACKEND_URL%/}/api/$1/refresh" \
               -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json || return 1
-            python - <<'PY'
+            python - "$1" <<'PY'
           import json
           import sys
 
@@ -49,8 +70,10 @@ jobs:
 
           with open("response.json") as f:
               data = json.load(f)
+          if not isinstance(data, dict):
+              sys.exit("Unexpected response format for " + sys.argv[1])
           if failed(data):
-              sys.exit("Refresh response contained provider/module errors")
+              sys.exit("Refresh module " + sys.argv[1] + " reported provider/module errors")
           PY
           }
           failed=0

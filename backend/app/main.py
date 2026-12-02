@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 import logging
+import os
 
 from app.config import get_settings
 from app.services.data_status_service import get_data_status
@@ -100,7 +101,7 @@ app.include_router(chat.router, prefix="/api/chat", tags=["AI Assistant"])
 async def health():
     """Also the endpoint GitHub Actions pings to keep the free Render
     instance warm between scheduled refreshes."""
-    return {"status": "ok", "service": "macro-intelligence-ai-backend", "env": settings.environment}
+    return {"status": "ok", "service": "macro-intelligence-ai-backend", "env": settings.environment, "commit": os.environ.get("RENDER_GIT_COMMIT", "")}
 
 
 @app.get("/api/data-status", tags=["Health"])

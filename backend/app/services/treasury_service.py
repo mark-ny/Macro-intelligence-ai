@@ -87,6 +87,8 @@ async def refresh_treasury_data(days_back: int = 400) -> dict:
     for label, series_id in ALL_SERIES.items():
         try:
             observations = await _fetch_fred_series(series_id, days_back=days_back)
+            if not observations:
+                raise ValueError("No observations returned")
         except Exception as exc:  # noqa: BLE001 — we want to keep going on partial failure
             errors[label] = type(exc).__name__
             continue
