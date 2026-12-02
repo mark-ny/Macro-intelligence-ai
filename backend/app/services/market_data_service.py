@@ -10,9 +10,11 @@ requests" goal now that two more features need the same bars.
 """
 from datetime import datetime, timedelta, timezone
 
+import math
+
 import httpx
 
-from app.cache import ttl_cache
+from app.cache import clear_cache, ttl_cache
 from app.config import get_settings
 from app.database import get_supabase
 
@@ -61,6 +63,29 @@ async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
     return bars
 
 
+def validate_daily_bars(bars: list[dict], as_of: datetime | None = None) -> None:
+    """Reject invalid candles and stale daily feeds before persisting them.
+    Seven calendar days is a conservative tolerance for weekends/holidays,
+    not a guarantee that every trading session is present."""
+    now = as_of or datetime.now(timezone.utc)
+    today = now.date()
+    if not bars:
+        raise ValueError("empty market feed")
+    dates = set()
+    for bar in bars:
+        day = datetime.fromisoformat(bar["datetime"][:10]).date()
+        if day > today or day in dates:
+            raise ValueError("future or duplicate candle")
+        dates.add(day)
+        o, h, l, c = (float(bar[k]) for k in ("open", "high", "low", "close"))
+        if not all(math.isfinite(v) and v > 0 for v in (o, h, l, c)):
+            raise ValueError("invalid OHLC value")
+        if not l <= min(o, c) <= max(o, c) <= h:
+            raise ValueError("inconsistent OHLC range")
+    if (today - max(dates)).days > 7:
+        raise ValueError("stale daily market feed")
+
+
 async def refresh_market_prices(outputsize: int = 1500) -> dict:
     """~6 years of daily bars per asset (enough for meaningful seasonality),
     upserted into market_prices. Everything else in this file and in
@@ -72,8 +97,7 @@ async def refresh_market_prices(outputsize: int = 1500) -> dict:
     for asset in ASSET_SYMBOLS:
         try:
             bars = await fetch_daily_bars(asset, outputsize=outputsize)
-            if not bars:
-                raise RuntimeError("Provider returned no bars")
+            validate_daily_bars(bars)
         except Exception as exc:  # noqa: BLE001
             errors[asset] = type(exc).__name__
             continue
@@ -86,6 +110,8 @@ async def refresh_market_prices(outputsize: int = 1500) -> dict:
             supabase.table("market_prices").upsert(rows[i : i + 500], on_conflict="asset,date").execute()
         rows_total += len(rows)
 
+    if rows_total:
+        clear_cache()
     return {"rows_upserted": rows_total, "assets_with_errors": errors}
 
 

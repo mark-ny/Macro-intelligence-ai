@@ -83,12 +83,14 @@ async def get_outcomes(asset: str, limit: int = 20) -> list[dict]:
 @ttl_cache(seconds=900)
 async def get_win_rate(asset: str) -> dict:
     supabase = get_supabase()
-    result = supabase.table("historical_outcomes").select("outcome").eq("asset", asset).eq("evaluation_version", EVALUATION_VERSION).execute()
-
-    total = len(result.data)
-    wins = sum(1 for r in result.data if r["outcome"] == "win")
-    losses = sum(1 for r in result.data if r["outcome"] == "loss")
-    neutral = sum(1 for r in result.data if r["outcome"] == "neutral")
+    counts = {}
+    for outcome in ("win", "loss", "neutral"):
+        result = (supabase.table("historical_outcomes").select("id", count="exact", head=True)
+                  .eq("asset", asset).eq("evaluation_version", EVALUATION_VERSION)
+                  .eq("outcome", outcome).execute())
+        counts[outcome] = result.count or 0
+    wins, losses, neutral = (counts[k] for k in ("win", "loss", "neutral"))
+    total = wins + losses + neutral
 
     return {
         "asset": asset,

@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # Supabase's free project from pausing after 7 idle days.
     refresh_token: str = ""
 
+    enable_internal_scheduler: bool = False
     cache_ttl_seconds: int = 900  # 15 minutes
 
 
