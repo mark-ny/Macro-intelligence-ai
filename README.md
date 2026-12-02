@@ -208,3 +208,7 @@ regraded. Forecast returns are not trading-account returns. ICT reward logging
 does not train a model. Migration stops if existing natural keys are duplicated;
 resolve those conflicts without deleting data blindly. Set REFRESH_TOKEN to a
 random secret of at least 32 characters in both backend and GitHub Actions.
+
+## AI assistant (OpenRouter)
+
+Set `OPENROUTER_API_KEY` in Render, with `OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free`. The assistant uses the OpenRouter chat-completions API and read-only dashboard tools. Paid model IDs are rejected. The default single-process budget is 45 upstream calls per rolling day and 15 per minute, including tool rounds; provider/account limits still apply and local counters reset when the service restarts. Do not expose the key in frontend variables. No Gemini SDK or key is required.

@@ -38,14 +38,11 @@ class Settings(BaseSettings):
     twelvedata_api_key: str = ""
     currents_api_key: str = ""
 
-    # AI assistant (chat widget) — Gemini Flash via the Google GenAI API.
-    # Empty string disables the widget gracefully (see chat_service.py)
-    # instead of crashing startup.
-    gemini_api_key: str = ""
-    # Overridable without a code change (Render → Environment → GEMINI_MODEL)
-    # since Google has been retiring Gemini model generations fast in 2026 —
-    # a future deprecation becomes a one-line env var edit instead of a redeploy.
-    gemini_model: str = "gemini-3.5-flash-lite"
+    # OpenRouter assistant. Never place this key in NEXT_PUBLIC_* variables.
+    openrouter_api_key: str = ""
+    openrouter_model: str = "nvidia/nemotron-3.5-super-vl:free"
+    openrouter_requests_per_day: int = 45
+    openrouter_requests_per_minute: int = 15
 
     # Shared secret checked on POST /*/refresh so GitHub Actions (and only
     # GitHub Actions) can trigger background refreshes. Also doubles as the
