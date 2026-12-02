@@ -26,7 +26,8 @@ import { useNav } from "@/components/layout/NavContext";
 import { AccountStatus } from "@/components/layout/AccountStatus";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/", label: "Institutional terminal", icon: LayoutDashboard },
+  { href: "/overview", label: "Macro overview", icon: Layers },
   { href: "/top-down", label: "Top-down analysis", icon: Telescope },
   { href: "/macro-analysis", label: "Macro Analysis", icon: Waves },
   { href: "/ipda", label: "IPDA Data Ranges", icon: Layers },
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { href: "/research-desk", label: "Research desk", icon: BrainCircuit },
   { href: "/strategy-lab", label: "Strategy laboratory", icon: BarChart3 },
   { href: "/academy", label: "AI Trading Academy", icon: BrainCircuit },
+  { href: "/continuous-learning", label: "Continuous learning", icon: BrainCircuit },
   { href: "/market-replay", label: "Market replay", icon: History },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
@@ -104,7 +106,7 @@ export function Sidebar() {
 
         <ul className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active = href === "/" ? pathname === "/" : pathname?.startsWith(href);
+            const active = href === "/" ? pathname === "/" || pathname === "/terminal" : pathname?.startsWith(href);
             return (
               <li key={href}>
                 <Link
