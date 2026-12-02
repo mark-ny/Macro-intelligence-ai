@@ -81,6 +81,7 @@ export default function LoginPage() {
           onChange={setPassword}
           autoComplete="current-password"
         />
+        <div className="text-right"><Link href="/forgot-password" className="text-sm text-gold hover:underline">Forgot password?</Link></div>
         {error && <p className="text-sm text-negative">{error}</p>}
         <button
           type="submit"
