@@ -38,6 +38,8 @@ const NAV_ITEMS = [
   { href: "/intelligence", label: "Intelligence lab", icon: Telescope },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
+  { href: "/research-lab", label: "Research & paper portfolio", icon: BarChart3 },
+  { href: "/admin", label: "Administration", icon: Settings },
   { href: "/performance", label: "Performance", icon: BarChart3 },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/assistant", label: "AI Assistant", icon: Bot },

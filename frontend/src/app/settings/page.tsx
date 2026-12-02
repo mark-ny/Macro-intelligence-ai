@@ -10,6 +10,7 @@ interface NotificationPrefs {
   curve_inversion?: boolean;
   ai_decision_changes?: boolean;
   calendar_events?: boolean;
+  data_health?: boolean;
 }
 
 interface UserSettings {
@@ -209,6 +210,7 @@ export default function SettingsPage() {
                     />
                     Upcoming high-impact releases
                   </label>
+                  <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={settings.notification_prefs.data_health !== false} onChange={(e) => setNotificationPref("data_health", e.target.checked)} className="accent-gold" />Data freshness and availability alerts</label>
                 </fieldset>
               </>
             )}

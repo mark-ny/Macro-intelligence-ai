@@ -75,7 +75,17 @@ export interface IntelligenceICT {
   power_of_three:{date:string;pattern:string}[];
   methodology:string;
 }
+export interface AdaptiveModel {
+ asset:string;model_version:string;run_date:string;observation_date:string;training_samples:number;validation_samples:number;forecast:string;probability:number;
+ metrics:{evaluated:number;directional_trades:number;directional_accuracy:number|null;mean_net_return_pct:number|null;baseline_mean_net_return_pct:number|null;cost_pct:number;methodology:string};
+}
+export interface PaperPortfolio {
+ starting_cash:number;realized_pnl:number;realized_equity:number;reserved_notional:number;closed_count:number;methodology:string;
+ positions:{id:string;asset:string;direction:string;status:string;generated_at:string;entry_date:string|null;exit_date:string|null;entry_price:number|null;exit_price:number|null;net_pnl_usd:number|null}[];
+}
 export const api = {
+  adaptiveModel:(asset:string)=>apiGet<AdaptiveModel>(`/api/lab/models?asset=${asset}`,300),
+  paperPortfolio:()=>apiGet<PaperPortfolio>("/api/lab/paper",120),
   intelligenceMacro:()=>apiGet<IntelligenceMacro>("/api/intelligence/macro",300),
   intelligenceICT:(asset:string)=>apiGet<IntelligenceICT>(`/api/intelligence/ict?asset=${asset}`,120),
   intelligenceAgents:(asset:string)=>apiGet<Record<string,unknown>>(`/api/intelligence/agents?asset=${asset}`,120),

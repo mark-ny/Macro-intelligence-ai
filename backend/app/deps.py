@@ -4,6 +4,7 @@ from hmac import compare_digest
 from fastapi import Header, HTTPException
 
 from app.config import get_settings
+from app.database import get_supabase
 
 
 async def verify_refresh_token(x_refresh_token: str = Header(default="")) -> None:
@@ -17,3 +18,16 @@ async def verify_refresh_token(x_refresh_token: str = Header(default="")) -> Non
     settings = get_settings()
     if len(settings.refresh_token) < 32 or settings.refresh_token == "change-me" or not compare_digest(x_refresh_token.encode("utf-8"), settings.refresh_token.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Missing or invalid X-Refresh-Token header")
+
+
+async def verify_admin(authorization: str = Header(default="")) -> None:
+    """Validate a Supabase access token with Auth, then check server-managed app metadata."""
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token)>8192:
+        raise HTTPException(401,"Administrator session required")
+    try:
+        user = get_supabase().auth.get_user(token).user
+    except Exception:
+        raise HTTPException(401,"Invalid administrator session") from None
+    if not user or (user.app_metadata or {}).get("macro_admin") is not True:
+        raise HTTPException(403,"Administrator access required")

@@ -138,6 +138,11 @@ async def get_advanced(asset):
     bars=sorted([{"datetime":r["bar_start"],**{k:float(r[k]) for k in ("open","high","low","close")}} for r in rows],key=lambda b:utc_time(b["datetime"]))
     bars=[b for b in bars if utc_time(b["datetime"])+INTERVAL<=now]
     sessions=session_windows(bars,now)
+    contiguous=[]
+    for bar in bars[-240:]:
+        if contiguous and utc_time(bar["datetime"])-utc_time(contiguous[-1]["datetime"])!=INTERVAL:
+            contiguous=[]
+        contiguous.append(bar)
     po3=[]
     for asia in [s for s in sessions if s["name"]=="asia" and s["state"]=="complete"]:
         next_day=(datetime.fromisoformat(asia["date"]).date()+timedelta(days=1)).isoformat()
@@ -149,5 +154,5 @@ async def get_advanced(asset):
     return {"asset":asset,"daily_as_of":daily[-1]["datetime"] if daily else None,
         "intraday_as_of":bars[-1]["datetime"] if bars else None,
         "liquidity":liquidity_levels(daily),"daily_patterns":advanced_patterns(daily),
-        "intraday_patterns":advanced_patterns(bars[-240:]),"sessions":sessions,"power_of_three":po3,
+        "intraday_patterns":advanced_patterns(contiguous),"sessions":sessions,"power_of_three":po3,
         "methodology":"Heuristic FVG inversions, opposite-gap overlap, failed swing-break candidates and unswept pivots. NY-local session windows use DST; missing coverage stays incomplete. NQ uses QQQ, not overnight futures."}

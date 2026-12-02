@@ -3,7 +3,7 @@ from uuid import UUID
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel,Field,AwareDatetime,FiniteFloat
-from app.deps import verify_refresh_token
+from app.deps import verify_refresh_token,verify_admin
 from app.services import advanced_ict_service as ict, macro_context_service as macro, research_forecast_service as research
 
 router=APIRouter()
@@ -31,13 +31,13 @@ async def advanced_ict(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
 async def refresh_intraday():
     return await ict.refresh_intraday()
 
-@router.post("/expectations",dependencies=[Depends(verify_refresh_token)])
+@router.post("/expectations",dependencies=[Depends(verify_admin)])
 async def expectation(payload:Expectation):
     try: return macro.save_expectation(payload.model_dump())
     except ValueError as exc: raise HTTPException(400,str(exc)) from None
     except Exception: raise HTTPException(409,"Expectation could not be recorded") from None
 
-@router.post("/expectations/{event_id}/actual",dependencies=[Depends(verify_refresh_token)])
+@router.post("/expectations/{event_id}/actual",dependencies=[Depends(verify_admin)])
 async def actual(event_id:UUID,payload:Actual):
     try: return macro.save_actual(str(event_id),payload.model_dump())
     except ValueError as exc: raise HTTPException(400,str(exc)) from None
