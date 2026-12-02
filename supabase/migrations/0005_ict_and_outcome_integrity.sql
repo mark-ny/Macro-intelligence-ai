@@ -19,7 +19,7 @@ create table if not exists public.reinforcement_learning (
   asset text not null, timeframe text not null, prediction text not null,
   confidence numeric, trend text, trend_strength numeric,
   bos boolean, choch boolean, mss boolean,
-  hh integer, hl integer, lh integer, ll integer,
+  hh boolean, hl boolean, lh boolean, ll boolean,
   signal_type text not null, signal_direction text not null,
   price numeric not null, detected_at timestamptz not null,
   status text not null default 'PENDING', actual_direction text,

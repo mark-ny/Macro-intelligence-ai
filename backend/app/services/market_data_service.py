@@ -72,8 +72,10 @@ async def refresh_market_prices(outputsize: int = 1500) -> dict:
     for asset in ASSET_SYMBOLS:
         try:
             bars = await fetch_daily_bars(asset, outputsize=outputsize)
+            if not bars:
+                raise RuntimeError("Provider returned no bars")
         except Exception as exc:  # noqa: BLE001
-            errors[asset] = str(exc)
+            errors[asset] = type(exc).__name__
             continue
 
         rows = [

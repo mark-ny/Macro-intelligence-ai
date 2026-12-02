@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # GitHub Actions) can trigger background refreshes. Also doubles as the
     # keep-warm ping that stops Render's free web service from sleeping and
     # Supabase's free project from pausing after 7 idle days.
-    refresh_token: str = "change-me"
+    refresh_token: str = ""
 
     cache_ttl_seconds: int = 900  # 15 minutes
 
