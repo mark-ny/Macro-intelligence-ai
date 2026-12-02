@@ -171,11 +171,21 @@ export interface TerminalSignal {
  asset:string;instrument:string;direction:string;entry:number;entry_limit:number;stop:number;targets:{price:number;rr:number}[];grade:string;score:number;quote_at:string;expires_at:string;support:string[];model_status:string;
 }
 export interface InstitutionalTerminal {
- asset:string;checked_at:string;series:Record<"15m"|"daily"|"weekly"|"monthly",IctWorkspace["bars"]>;
+ asset:string;checked_at:string;series:Record<"5m"|"15m"|"1h"|"4h"|"daily"|"weekly"|"monthly",IctWorkspace["bars"]>;
  workspace:IctWorkspace;candidate:TerminalSignal|null;desk:DeskReport["latest"];
+ intraday_models?:{fresh:boolean;observed_at:string|null;coverage:number;models:string[];candidates:{model:string;direction:string;entry:number;stop:number;target:number;rr:number;reason:string}[];methodology:string};
  learning:{forward_cohorts:number;forward_steps:number;latest:LearningCohort|null};data_status:DataStatus;methodology:string;
 }
+export interface IntradayLearning {
+ asset:string;version:string;bars:number;minimum_bars:number;rules_tested:number;forward_required:number;automatic_promotion:boolean;methodology:string;
+ history:{id:string;observation_date:string;frozen_at:string;historical:LearningMetrics & {valid_feature_bars:number;rules_tested:number;selected_rule:{rule:Record<string,string|number>;result:RuleResult}|null;rule_holdout:RuleResult|null;development_leaders:{rule:Record<string,string|number>;result:RuleResult}[]};forward:(LearningMetrics & {rule_result:RuleResult|null;exposed_steps:number})|null}[];
+}
+export interface RuleResult {trades:number;mean_net_pct:number|null;net_sum_pct:number;reasons:Record<string,number>}
+export interface FastScanStatus {enabled:boolean;five_minute_enabled:boolean;claims_today:number;supplemental_limit:number;recent:{slot:string;asset:string;resolution:string;status:string;diagnostic:string|null}[];methodology:string}
 export const api = {
+ intradayLearning:(asset:string)=>apiGet<IntradayLearning>(`/api/lab/intraday-learning?asset=${asset}`,120),
+ fastScanStatus:()=>apiGet<FastScanStatus>("/api/intelligence/fast-scan/status",60),
+
  terminal:(asset:string)=>apiGet<InstitutionalTerminal>(`/api/intelligence/terminal?asset=${asset}`,60),
  continuousLearning:(asset:string)=>apiGet<ContinuousLearning>(`/api/lab/continuous-learning?asset=${asset}`,120),
 
