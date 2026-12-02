@@ -6,6 +6,9 @@ def test_admin_and_refresh_protected():
     assert client.get("/api/lab/admin/status").status_code==401
     assert client.post("/api/lab/research/refresh").status_code==401
     assert client.post("/api/intelligence/intraday/refresh").status_code==401
+    assert client.get("/api/telegram/admin/status").status_code==401
+    assert client.post("/api/telegram/admin/test").status_code==401
+    assert client.post("/api/telegram/refresh").status_code==401
     result=client.get("/api/health")
     assert result.status_code==200
     assert result.headers["x-content-type-options"]=="nosniff"
