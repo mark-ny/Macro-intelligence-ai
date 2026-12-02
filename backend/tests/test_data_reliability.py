@@ -20,3 +20,34 @@ def test_reject_invalid_feed(bars):
 
 def test_forecast_drawdown():
     assert _max_drawdown_pct([5, -2, -3, 8]) == -5
+
+
+def test_ignore_unfinished_daily_before_parsing_ohlc():
+    from app.services.market_data_service import completed_daily_values
+    assert completed_daily_values([BAR,{"datetime":"2026-01-12","open":None}],NOW)==[BAR]
+
+def test_identical_duplicates_only():
+    from app.services.market_data_service import completed_daily_values,MarketFeedError
+    assert completed_daily_values([BAR,BAR],NOW)==[BAR]
+    with pytest.raises(MarketFeedError,match="ConflictingDailyDuplicates"):
+        completed_daily_values([BAR,{**BAR,"close":102}],NOW)
+
+@pytest.mark.parametrize("row,code",[
+    ({**BAR,"low":102},"InconsistentCompletedOHLC"),
+    ({**BAR,"close":float("nan")},"InvalidCompletedOHLC"),
+    ({**BAR,"datetime":"2026-01-13"},"FutureDailyCandle"),
+    ({**BAR,"datetime":"2025-12-01"},"StaleCompletedDailyFeed"),
+])
+def test_completed_validation_safe_diagnostic(row,code):
+    from app.services.market_data_service import completed_daily_values,MarketFeedError
+    with pytest.raises(MarketFeedError,match=code):
+        completed_daily_values([row],NOW)
+
+def test_incremental_overlap_and_bootstrap():
+    from app.services.market_data_service import refresh_window,require_overlap,MarketFeedError
+    assert refresh_window(1600,"2026-01-09",NOW)==60
+    assert refresh_window(800,"2026-01-09",NOW)==1500
+    assert refresh_window(1600,"2025-01-01",NOW)==1500
+    require_overlap([BAR],"2026-01-09",True)
+    with pytest.raises(MarketFeedError,match="MissingRecentHistoryOverlap"):
+        require_overlap([BAR],"2026-01-08",True)

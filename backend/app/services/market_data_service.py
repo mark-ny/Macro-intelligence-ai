@@ -11,6 +11,8 @@ requests" goal now that two more features need the same bars.
 from datetime import datetime, timedelta, timezone
 
 import math
+import asyncio
+from datetime import date
 
 import httpx
 
@@ -24,6 +26,51 @@ ASSET_SYMBOLS: dict[str, str] = {
     "XAUUSD": "XAU/USD",
     "NQ": "QQQ",  # proxy — real NQ futures data is a paid feed everywhere we checked
 }
+
+
+class MarketFeedError(ValueError):
+    """Safe machine-readable diagnostic, never includes provider payload or URL."""
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def completed_daily_values(values, as_of=None):
+    """Validate completed dates only; today's open session is not history.
+
+    Identical duplicate rows can be collapsed. Conflicting duplicates,
+    invalid completed prices and future dates fail closed.
+    """
+    now = as_of or datetime.now(timezone.utc)
+    if not isinstance(values, list):
+        raise MarketFeedError("InvalidProviderPayload")
+    by_date = {}
+    for value in values:
+        try:
+            day = date.fromisoformat(str(value["datetime"])[:10])
+        except (TypeError, ValueError, KeyError):
+            raise MarketFeedError("InvalidCandleDate") from None
+        if day > now.date():
+            raise MarketFeedError("FutureDailyCandle")
+        if day == now.date():
+            continue
+        try:
+            row = {"datetime": day.isoformat(), **{k: float(value[k]) for k in ("open", "high", "low", "close")}}
+        except (TypeError, ValueError, KeyError, OverflowError):
+            raise MarketFeedError("InvalidCompletedOHLC") from None
+        o, h, l, c = (row[k] for k in ("open", "high", "low", "close"))
+        if not all(math.isfinite(v) and v > 0 for v in (o,h,l,c)):
+            raise MarketFeedError("InvalidCompletedOHLC")
+        if not l <= min(o,c) <= max(o,c) <= h:
+            raise MarketFeedError("InconsistentCompletedOHLC")
+        if day in by_date and by_date[day] != row:
+            raise MarketFeedError("ConflictingDailyDuplicates")
+        by_date[day] = row
+    if not by_date:
+        raise MarketFeedError("NoCompletedDailyCandles")
+    if (now.date() - max(by_date)).days > 7:
+        raise MarketFeedError("StaleCompletedDailyFeed")
+    return [by_date[d] for d in sorted(by_date)]
 
 
 async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
@@ -46,21 +93,13 @@ async def fetch_daily_bars(asset: str, outputsize: int = 150) -> list[dict]:
         response.raise_for_status()
         payload = response.json()
 
+    if not isinstance(payload,dict):
+        raise MarketFeedError("InvalidProviderPayload")
     if payload.get("status") == "error":
-        raise RuntimeError(f"Twelve Data error: {payload.get('message')}")
+        code = payload.get("code")
+        raise MarketFeedError("ProviderRateLimited" if code in (429,"429") else "ProviderRejectedRequest")
 
-    bars = [
-        {
-            "datetime": v["datetime"],
-            "open": float(v["open"]),
-            "high": float(v["high"]),
-            "low": float(v["low"]),
-            "close": float(v["close"]),
-        }
-        for v in payload.get("values", [])
-    ]
-    bars.sort(key=lambda b: b["datetime"])  # Twelve Data returns newest-first; we want ascending
-    return bars
+    return completed_daily_values(payload.get("values"))
 
 
 def validate_daily_bars(bars: list[dict], as_of: datetime | None = None) -> None:
@@ -86,33 +125,75 @@ def validate_daily_bars(bars: list[dict], as_of: datetime | None = None) -> None
         raise ValueError("stale daily market feed")
 
 
+def refresh_window(completed_count, last_date, now, requested=1500):
+    """Bootstrap history once; refresh recent overlaps for established feeds."""
+    if last_date and completed_count >= requested:
+        age = (now.date()-date.fromisoformat(last_date)).days
+        if 0 < age <= 45:
+            return min(requested,60)
+    return requested
+
+
+def require_overlap(bars, last_date, incremental):
+    if incremental and last_date not in {b["datetime"][:10] for b in bars}:
+        raise MarketFeedError("MissingRecentHistoryOverlap")
+
+
+def safe_feed_error(exc):
+    if isinstance(exc, MarketFeedError):
+        return exc.code
+    if isinstance(exc,httpx.HTTPStatusError):
+        return "HTTPStatus"+str(exc.response.status_code)
+    return type(exc).__name__
+
+
 async def refresh_market_prices(outputsize: int = 1500) -> dict:
-    """~6 years of daily bars per asset (enough for meaningful seasonality),
-    upserted into market_prices. Everything else in this file and in
-    ict_service/history_service/topdown/short_term reads from that table."""
+    """Strict completed-bar ingestion with bounded retry and incremental history.
+
+    Keep existing validated history; no substitute prices and no false success.
+    """
     supabase = get_supabase()
     rows_total = 0
-    errors: dict[str, str] = {}
+    errors = {}
+    windows = {}
+    now = datetime.now(timezone.utc)
+    today = now.date().isoformat()
 
     for asset in ASSET_SYMBOLS:
         try:
-            bars = await fetch_daily_bars(asset, outputsize=outputsize)
-            validate_daily_bars(bars)
-        except Exception as exc:  # noqa: BLE001
-            errors[asset] = type(exc).__name__
-            continue
-
-        rows = [
-            {"asset": asset, "date": b["datetime"][:10], "open": b["open"], "high": b["high"], "low": b["low"], "close": b["close"]}
-            for b in bars
-        ]
-        for i in range(0, len(rows), 500):
-            supabase.table("market_prices").upsert(rows[i : i + 500], on_conflict="asset,date").execute()
-        rows_total += len(rows)
+            existing = (supabase.table("market_prices").select("date",count="exact")
+                .eq("asset",asset).lt("date",today).order("date",desc=True).limit(1).execute())
+            last_date = existing.data[0]["date"] if existing.data else None
+            window = refresh_window(existing.count or 0,last_date,now,outputsize)
+            windows[asset] = window
+            for attempt in range(2):
+                try:
+                    bars = await fetch_daily_bars(asset, outputsize=window)
+                    validate_daily_bars(bars,now)
+                    require_overlap(bars,last_date,window<outputsize)
+                    break
+                except (MarketFeedError, httpx.TransportError, httpx.HTTPStatusError) as exc:
+                    # No repeated calls for rejected credentials, entitlement or quota.
+                    if isinstance(exc,MarketFeedError) and exc.code in ("ProviderRateLimited","ProviderRejectedRequest"):
+                        raise
+                    if isinstance(exc,httpx.HTTPStatusError) and exc.response.status_code<500:
+                        raise
+                    if attempt:
+                        raise
+                    await asyncio.sleep(1)
+            rows = [
+                {"asset":asset,"date":b["datetime"][:10],"open":b["open"],"high":b["high"],"low":b["low"],"close":b["close"]}
+                for b in bars
+            ]
+            for i in range(0,len(rows),500):
+                supabase.table("market_prices").upsert(rows[i:i+500],on_conflict="asset,date").execute()
+            rows_total += len(rows)
+        except Exception as exc:
+            errors[asset] = safe_feed_error(exc)
 
     if rows_total:
         clear_cache()
-    return {"rows_upserted": rows_total, "assets_with_errors": errors}
+    return {"rows_upserted":rows_total,"assets_with_errors":errors,"requested_windows":windows}
 
 
 @ttl_cache(seconds=1800)
@@ -120,7 +201,7 @@ async def get_stored_bars(asset: str, days_back: int | None = None) -> list[dict
     """Ascending-by-date bars from Supabase, shaped like fetch_daily_bars()
     so every existing consumer of that shape keeps working unchanged."""
     supabase = get_supabase()
-    query = supabase.table("market_prices").select("date, open, high, low, close").eq("asset", asset)
+    query = supabase.table("market_prices").select("date, open, high, low, close").eq("asset", asset).lt("date",datetime.now(timezone.utc).date().isoformat())
     if days_back is not None:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
         query = query.gte("date", cutoff)
