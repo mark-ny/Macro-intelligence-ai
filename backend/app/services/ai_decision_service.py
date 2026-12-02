@@ -193,14 +193,17 @@ async def compute_decision(asset: str) -> dict:
     total_score = sum(c[0] for c in contributions.values())
     max_score = sum(FACTOR_WEIGHTS[asset].values())
 
-    if total_score > NEUTRAL_BAND:
+    available = sum(value is not None for value in raw_values.values())
+    if available < 3:
+        decision = "neutral"
+    elif total_score > NEUTRAL_BAND:
         decision = "long"
     elif total_score < -NEUTRAL_BAND:
         decision = "short"
     else:
         decision = "neutral"
 
-    confidence = round(min(1.0, abs(total_score) / max_score), 3) if max_score else 0.0
+    confidence = round(min(1.0, abs(total_score) / max_score), 3) if max_score and available >= 3 else 0.0
     rationale = "; ".join(note for _, note in contributions.values())
 
     return {

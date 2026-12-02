@@ -11,7 +11,7 @@ export default async function PerformancePage() {
       <div>
         <h1 className="font-display text-2xl font-medium text-ink">Performance analytics</h1>
         <p className="mt-1 text-sm text-muted">
-          Win rate, average PnL, and drawdown, recomputed daily from graded AI decisions.
+          Fixed-horizon forecast returns, excluding legacy evaluations. No trading costs or position sizing; drawdown is an additive forecast statistic, not portfolio drawdown.
         </p>
       </div>
 
@@ -33,7 +33,7 @@ function SummaryCard({ title, data }: { title: string; data: Awaited<ReturnType<
           evaluated a few AI decisions.
         </p>
       ) : (
-        <div className="mt-3 grid grid-cols-3 gap-4 font-mono tabular">
+        <div className="mt-3 grid grid-cols-2 gap-4 font-mono tabular">
           <div>
             <div className="text-xs text-muted">Win rate</div>
             <div className="text-lg text-ink">
@@ -45,6 +45,10 @@ function SummaryCard({ title, data }: { title: string; data: Awaited<ReturnType<
             <div className={`text-lg ${(data.avg_pnl_pct ?? 0) >= 0 ? "text-positive" : "text-negative"}`}>
               {data.avg_pnl_pct !== null ? `${data.avg_pnl_pct.toFixed(2)}%` : "—"}
             </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted">Forecast drawdown</div>
+            <div className="text-lg text-ink">{data.max_drawdown_pct != null ? `${data.max_drawdown_pct.toFixed(2)}%` : "—"}</div>
           </div>
           <div>
             <div className="text-xs text-muted">Graded</div>

@@ -1,4 +1,6 @@
 import time
+import logging
+from typing import Literal
 from collections import defaultdict
 
 from fastapi import APIRouter, HTTPException, Request
@@ -7,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.services import chat_service
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # In-memory per-IP rate limit. Good enough for a single-instance free-tier
 # deploy (Render's WEB_CONCURRENCY=1 here) — resets on redeploy/restart,
@@ -19,7 +22,13 @@ _hits: dict[str, list[float]] = defaultdict(list)
 
 
 def _check_rate_limit(client_ip: str) -> None:
-    now = time.time()
+    now = time.monotonic()
+    if len(_hits) >= 10000:
+        for ip in list(_hits):
+            if not any(now - t < _RATE_WINDOW_SECONDS for t in _hits[ip]):
+                del _hits[ip]
+        if len(_hits) >= 10000 and client_ip not in _hits:
+            raise HTTPException(status_code=429, detail="Chat is busy — try again later.")
     recent = [t for t in _hits[client_ip] if now - t < _RATE_WINDOW_SECONDS]
     if len(recent) >= _RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Too many messages — try again in a bit.")
@@ -28,8 +37,8 @@ def _check_rate_limit(client_ip: str) -> None:
 
 
 class ChatMessage(BaseModel):
-    role: str
-    content: str
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
 
 
 class ChatRequest(BaseModel):
@@ -40,6 +49,8 @@ class ChatRequest(BaseModel):
 async def send_message(request: ChatRequest, http_request: Request):
     client_ip = http_request.client.host if http_request.client else "unknown"
     _check_rate_limit(client_ip)
+    if sum(len(m.content) for m in request.messages) > 24000:
+        raise HTTPException(status_code=413, detail="Conversation is too large.")
 
     try:
         reply = await chat_service.get_chat_response(
@@ -47,4 +58,5 @@ async def send_message(request: ChatRequest, http_request: Request):
         )
         return {"reply": reply}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Chat assistant failed: {exc}") from exc
+        logger.warning("Chat assistant request failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Chat assistant is temporarily unavailable.") from exc

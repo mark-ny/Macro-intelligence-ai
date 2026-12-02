@@ -15,7 +15,7 @@ export default async function DxyPage() {
       <div>
         <h1 className="font-display text-2xl font-medium text-ink">DXY forecast</h1>
         <p className="mt-1 text-sm text-muted">
-          FRED's broad trade-weighted dollar index, with a disclosed OLS trend forecast — not a
+          FRED&apos;s broad trade-weighted dollar index, with a disclosed OLS trend forecast — not a
           proprietary model, and not a guarantee.
         </p>
       </div>

@@ -41,7 +41,7 @@ export default async function TopDownPage() {
         <h1 className="font-display text-2xl font-medium text-ink">Top-down analysis</h1>
         <p className="mt-1 text-sm text-muted">
           The classic three-perspective framework — Big Picture narrows into Intermediate,
-          which narrows into Short-Term. Read top to bottom, same as it's taught.
+          which narrows into Short-Term. Read top to bottom, same as it&apos;s taught.
         </p>
       </div>
 

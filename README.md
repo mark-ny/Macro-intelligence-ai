@@ -139,8 +139,8 @@ scheduled refresh).
 [Twelve Data](https://twelvedata.com),
 [Currents API](https://currentsapi.services).
 
-**1. Supabase** — create a project, then run all four files in
-`supabase/migrations/` **in order** (0001, 0002, 0003, 0004) in the SQL
+**1. Supabase** — create a project, then run all five files in
+`supabase/migrations/` **in order** (0001, 0002, 0003, 0004, 0005) in the SQL
 editor. Copy the Project URL, `anon` key, and `service_role` key from
 Project Settings → API.
 
@@ -195,3 +195,16 @@ an LLM-generated AI Decision rationale (needs `ANTHROPIC_API_KEY`, sketch
 already in `ai_decision_service.py`), and OAuth login alongside
 email/password. None of these are required for the app to work end to
 end today.
+
+
+## Stability migration 0005
+
+Before deploying the backend, back up the database and apply migration 0005.
+It preserves older outcomes and learning records as evaluation version 1.
+Version 2 measures forecasts from the next completed session close to a fixed
+later close; historical metrics and history views exclude version 1, whose
+results are not comparable. Existing completed decisions are not automatically
+regraded. Forecast returns are not trading-account returns. ICT reward logging
+does not train a model. Migration stops if existing natural keys are duplicated;
+resolve those conflicts without deleting data blindly. Set REFRESH_TOKEN to a
+random secret of at least 32 characters in both backend and GitHub Actions.

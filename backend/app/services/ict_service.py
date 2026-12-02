@@ -24,6 +24,8 @@ next. detect_swings() and detect_market_structure_shifts() are reused
 directly by the Top-Down Analysis feature (topdown_service.py) to run the
 same logic on resampled weekly/monthly bars.
 """
+from datetime import datetime, timezone
+
 from app.cache import ttl_cache
 from app.database import get_supabase
 from app.services.market_data_service import (
@@ -682,6 +684,8 @@ def build_learning_record(
         "timeframe": "1D",
 
         "prediction": bias["bias"],
+        "evaluation_version": 2,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
 
         "confidence": bias["confidence"],
 
@@ -725,128 +729,50 @@ def build_learning_record(
 # EVALUATE REINFORCEMENT LEARNING
 # ============================================================
 
-async def evaluate_learning_records(
-    look_forward_bars: int = 10,
-) -> dict:
+def grade_learning_record(record: dict, bars: list[dict], look_forward_bars: int = 10,
+                          as_of: datetime | None = None) -> dict | None:
+    """Grade an actual recorded forecast; never award a win from a transient wick."""
+    if look_forward_bars < 1:
+        raise ValueError("look_forward_bars must be positive")
+    today = (as_of or datetime.now(timezone.utc)).date().isoformat()
+    generated = record["generated_at"][:10]
+    future = sorted((b for b in bars if generated < b["datetime"][:10] < today),
+                    key=lambda b: b["datetime"])
+    if len(future) <= look_forward_bars:
+        return None
+    entry = float(future[0]["close"])
+    exit_price = float(future[look_forward_bars]["close"])
+    if entry <= 0 or exit_price <= 0:
+        return None
+    move = (exit_price - entry) / entry * 100
+    prediction = record["prediction"]
+    actual = "BUY" if move > 0.1 else "SELL" if move < -0.1 else "RANGE"
+    reward = move if prediction == "BUY" else -move if prediction == "SELL" else 0.0
+    result = "NEUTRAL" if prediction not in {"BUY", "SELL"} or abs(reward) <= 0.1 else "WIN" if reward > 0 else "LOSS"
+    return {"status": "COMPLETE", "reward": round(reward, 3),
+            "result": result, "actual_direction": actual}
 
+
+async def evaluate_learning_records(look_forward_bars: int = 10) -> dict:
     supabase = get_supabase()
-
-    pending = (
-        supabase
-        .table("reinforcement_learning")
-        .select("*")
-        .eq("status", "PENDING")
-        .execute()
-        .data
-    )
-
+    pending = (supabase.table("reinforcement_learning").select("*")
+               .eq("status", "PENDING").eq("evaluation_version", 2)
+               .order("generated_at").limit(1000).execute().data)
     evaluated = 0
-
+    bars_by_asset = {}
     for record in pending:
-
         asset = record["asset"]
-
-        bars = await get_stored_bars(
-            asset,
-            days_back=30,
-        )
-
-        if not bars:
+        if asset not in bars_by_asset:
+            bars_by_asset[asset] = await get_stored_bars(asset)
+        bars = bars_by_asset[asset]
+        if not bars or bars[0]["datetime"][:10] > record["generated_at"][:10]:
             continue
-
-        future = [
-            bar
-            for bar in bars
-            if bar["datetime"] > record["detected_at"]
-        ]
-
-        if len(future) < look_forward_bars:
+        grade = grade_learning_record(record, bars, look_forward_bars)
+        if grade is None:
             continue
-
-        future = future[:look_forward_bars]
-
-        entry = record["price"]
-
-        highest = max(
-            x["high"]
-            for x in future
-        )
-
-        lowest = min(
-            x["low"]
-            for x in future
-        )
-
-        prediction = record["prediction"]
-
-        reward = 0.0
-
-        result = "LOSS"
-
-        actual = "RANGE"
-
-        if prediction == "BUY":
-
-            if highest > entry:
-
-                reward = highest - entry
-
-                result = "WIN"
-
-                actual = "BUY"
-
-            else:
-
-                reward = lowest - entry
-
-                actual = "SELL"
-
-        elif prediction == "SELL":
-
-            if lowest < entry:
-
-                reward = entry - lowest
-
-                result = "WIN"
-
-                actual = "SELL"
-
-            else:
-
-                reward = entry - highest
-
-                actual = "BUY"
-
-        supabase.table(
-            "reinforcement_learning"
-        ).update(
-
-            {
-
-                "status": "COMPLETE",
-
-                "reward": reward,
-
-                "result": result,
-
-                "actual_direction": actual,
-
-            }
-
-        ).eq(
-
-            "id",
-            record["id"],
-
-        ).execute()
-
+        supabase.table("reinforcement_learning").update(grade).eq("id", record["id"]).execute()
         evaluated += 1
-
-    return {
-
-        "evaluated": evaluated,
-
-    }
+    return {"evaluated": evaluated}
 
 
 # ============================================================
@@ -907,6 +833,8 @@ async def refresh_ict_signals(timeframe: str = "1D") -> dict:
 
     for asset in ASSET_SYMBOLS:
         bars = await get_stored_bars(asset, days_back=REFRESH_LOOKBACK_DAYS)
+        today = datetime.now(timezone.utc).date().isoformat()
+        bars = [bar for bar in bars if bar["datetime"][:10] < today]
 
         if len(bars) < SWING_WINDOW * 2 + 1:
             results[asset] = {"signals": 0, "learning_records": 0, "note": "not enough bars yet"}
@@ -928,6 +856,7 @@ async def refresh_ict_signals(timeframe: str = "1D") -> dict:
         learning_rows = [
             build_learning_record(asset, structure, bias, signal)
             for signal in signals
+            if signal["datetime"][:10] == bars[-1]["datetime"][:10]
         ]
 
         # ict_signals: full upsert (ignore_duplicates NOT set) — every

@@ -72,8 +72,10 @@ async def refresh_market_prices(outputsize: int = 1500) -> dict:
     for asset in ASSET_SYMBOLS:
         try:
             bars = await fetch_daily_bars(asset, outputsize=outputsize)
+            if not bars:
+                raise RuntimeError("Provider returned no bars")
         except Exception as exc:  # noqa: BLE001
-            errors[asset] = str(exc)
+            errors[asset] = type(exc).__name__
             continue
 
         rows = [
@@ -96,10 +98,17 @@ async def get_stored_bars(asset: str, days_back: int | None = None) -> list[dict
     if days_back is not None:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
         query = query.gte("date", cutoff)
-    result = query.order("date").execute()
+    rows = []
+    offset = 0
+    while True:
+        result = query.order("date").range(offset, offset + 499).execute()
+        rows.extend(result.data)
+        if len(result.data) < 500:
+            break
+        offset += 500
     return [
         {"datetime": r["date"], "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"]}
-        for r in result.data
+        for r in rows
     ]
 
 

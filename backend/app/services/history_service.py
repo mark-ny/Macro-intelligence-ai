@@ -1,19 +1,4 @@
-"""Historical Learning Engine.
-
-Evaluates AI Decision Engine calls that are old enough to judge (default:
-5 trading days) against what price actually did afterward, using the same
-Twelve Data OHLC feed the ICT engine already pulls — reused here rather
-than adding a second market-data path.
-
-Outcome logic, per decision:
-  long    -> win if price rose since the decision, loss if it fell
-  short   -> win if price fell since the decision, loss if it rose
-  neutral -> no directional bet was made, so it's recorded as "neutral",
-             never as a win or loss
-A small dead-band (FLAT_THRESHOLD_PCT) below which a move counts as
-"neutral" rather than a coin-flip win/loss, since a 0.02% wiggle isn't a
-meaningful test of the decision.
-"""
+"""Version 2: fixed-session directional forecast evaluation (not executed trades)."""
 from datetime import datetime, timedelta, timezone
 
 from app.cache import ttl_cache
@@ -21,71 +6,63 @@ from app.database import get_supabase
 from app.services.market_data_service import get_stored_bars
 
 EVALUATION_HORIZON_DAYS = 5
+EVALUATION_VERSION = 2
 FLAT_THRESHOLD_PCT = 0.1
 
 
-def _closest_close_on_or_after(bars: list[dict], target: datetime) -> float | None:
-    target_str = target.strftime("%Y-%m-%d")
-    for bar in bars:  # bars are ascending by date
-        if bar["datetime"][:10] >= target_str:
-            return bar["close"]
-    return None
+def grade_decision(bars: list[dict], decided_at: datetime, decision: str,
+                   horizon_days: int = EVALUATION_HORIZON_DAYS,
+                   as_of: datetime | None = None) -> dict | None:
+    """Enter at first close strictly after prediction date; exit five sessions later.
+    Exclude today's potentially unfinished candle. No fees or position sizing."""
+    if horizon_days < 1:
+        raise ValueError("horizon must be positive")
+    if decision not in {"long", "short", "neutral"}:
+        raise ValueError("unknown decision")
+    today = (as_of or datetime.now(timezone.utc)).date().isoformat()
+    date = decided_at.date().isoformat()
+    eligible = sorted((b for b in bars if date < b["datetime"][:10] < today),
+                      key=lambda b: b["datetime"])
+    if len(eligible) <= horizon_days:
+        return None
+    entry, exit_bar = eligible[0], eligible[horizon_days]
+    price, exit_price = float(entry["close"]), float(exit_bar["close"])
+    if price <= 0 or exit_price <= 0:
+        return None
+    move = (exit_price - price) / price * 100
+    pnl = move if decision == "long" else -move if decision == "short" else 0.0
+    outcome = "neutral" if decision == "neutral" or abs(pnl) < FLAT_THRESHOLD_PCT else "win" if pnl > 0 else "loss"
+    return {"outcome": outcome, "pnl_pct": round(pnl, 3),
+            "entry_date": entry["datetime"][:10], "exit_date": exit_bar["datetime"][:10],
+            "evaluation_version": EVALUATION_VERSION}
 
 
 async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS) -> dict:
     supabase = get_supabase()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=horizon_days)).isoformat()
-
-    pending = (
-        supabase.table("ai_decisions")
-        .select("id, asset, decision, created_at")
-        .eq("outcome_evaluated", False)
-        .lte("created_at", cutoff)
-        .execute()
-    )
-
-    if not pending.data:
-        return {"evaluated": 0}
-
-    bars_by_asset: dict[str, list[dict]] = {}
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=horizon_days)).isoformat()
+    pending = (supabase.table("ai_decisions").select("id,asset,decision,created_at")
+               .eq("outcome_evaluated", False).lte("created_at", cutoff)
+               .order("created_at").limit(1000).execute())
+    bars_by_asset = {}
     evaluated = 0
-
     for row in pending.data:
         asset = row["asset"]
         if asset not in bars_by_asset:
-            try:
-                bars_by_asset[asset] = await get_stored_bars(asset, days_back=400)
-            except Exception:  # noqa: BLE001 — skip this asset's batch if the store is empty
-                bars_by_asset[asset] = []
-
-        bars = bars_by_asset[asset]
-        if not bars:
-            continue
-
+            bars_by_asset[asset] = await get_stored_bars(asset)
         decided_at = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-        entry_price = _closest_close_on_or_after(bars, decided_at)
-        current_price = bars[-1]["close"]
-        if entry_price is None or entry_price == 0:
+        bars = bars_by_asset[asset]
+        # Never substitute the earliest retained bar for a prediction older than our data.
+        if not bars or bars[0]["datetime"][:10] > decided_at.date().isoformat():
             continue
-
-        pct_change = (current_price - entry_price) / entry_price * 100
-
-        if row["decision"] == "neutral" or abs(pct_change) < FLAT_THRESHOLD_PCT:
-            outcome = "neutral"
-        elif row["decision"] == "long":
-            outcome = "win" if pct_change > 0 else "loss"
-        else:  # "short"
-            outcome = "win" if pct_change < 0 else "loss"
-
-        supabase.table("historical_outcomes").insert({
-            "decision_id": row["id"],
-            "asset": asset,
-            "outcome": outcome,
-            "pnl_pct": round(pct_change, 3),
-        }).execute()
+        grade = grade_decision(bars, decided_at, row["decision"], horizon_days, now)
+        if grade is None:
+            continue
+        supabase.table("historical_outcomes").upsert(
+            {"decision_id": row["id"], "asset": asset, **grade},
+            on_conflict="decision_id,evaluation_version", ignore_duplicates=True).execute()
         supabase.table("ai_decisions").update({"outcome_evaluated": True}).eq("id", row["id"]).execute()
         evaluated += 1
-
     return {"evaluated": evaluated}
 
 
@@ -95,7 +72,7 @@ async def get_outcomes(asset: str, limit: int = 20) -> list[dict]:
     result = (
         supabase.table("historical_outcomes")
         .select("*")
-        .eq("asset", asset)
+        .eq("asset", asset).eq("evaluation_version", EVALUATION_VERSION)
         .order("evaluated_at", desc=True)
         .limit(limit)
         .execute()
@@ -106,7 +83,7 @@ async def get_outcomes(asset: str, limit: int = 20) -> list[dict]:
 @ttl_cache(seconds=900)
 async def get_win_rate(asset: str) -> dict:
     supabase = get_supabase()
-    result = supabase.table("historical_outcomes").select("outcome").eq("asset", asset).execute()
+    result = supabase.table("historical_outcomes").select("outcome").eq("asset", asset).eq("evaluation_version", EVALUATION_VERSION).execute()
 
     total = len(result.data)
     wins = sum(1 for r in result.data if r["outcome"] == "win")

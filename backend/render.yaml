@@ -20,6 +20,8 @@ services:
         sync: false
       - key: TWELVEDATA_API_KEY
         sync: false
+      - key: CURRENTS_API_KEY
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: REFRESH_TOKEN
