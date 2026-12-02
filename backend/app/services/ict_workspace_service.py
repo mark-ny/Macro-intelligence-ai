@@ -11,7 +11,8 @@ from app.services.ict_service import detect_swings
 from app.services.advanced_ict_service import get_advanced,liquidity_levels
 from app.services.ai_decision_service import get_latest_decision
 
-PEERS={"XAUUSD":"XAG/USD","NQ":"SPY"}
+PEERS={"XAUUSD":"SLV","NQ":"SPY"}
+PEER_LABELS={"XAUUSD":"SLV (silver ETF proxy)","NQ":"SPY (S&P 500 ETF proxy)"}
 VERSION="ict-workspace-v1"
 
 def clean_bars(bars,now):
@@ -136,22 +137,31 @@ def smt_pair(primary,peer):
         if ah!=bh and al!=bl:continue
         if ah!=bh:events.append({"date":d,"direction":"bearish_candidate","breaking_instrument":"primary" if ah else "peer","kind":"one_sided_20_session_high"})
         elif al!=bl:events.append({"date":d,"direction":"bullish_candidate","breaking_instrument":"primary" if al else "peer","kind":"one_sided_20_session_low"})
-    return {"state":"available","events":events[-8:],"as_of":dates[-1],"methodology":"Matched daily high/low breakout divergence; proxy pair, not synchronized intraday futures SMT."}
+    return {"state":"available","events":events[-8:],"as_of":dates[-1],"methodology":"Matched daily high/low breakout divergence; ETF and spot sessions can differ. Research context only, not synchronized intraday futures SMT."}
+
+def provider_error(exc):
+    # Keep only the HTTP code, never the request URL containing the API key.
+    if isinstance(exc,httpx.HTTPStatusError):
+        return "HTTPStatus"+str(exc.response.status_code)
+    return type(exc).__name__
 
 async def refresh_peers():
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat();errors={};written=0
     async with httpx.AsyncClient(timeout=20) as client:
         for asset,symbol in PEERS.items():
             try:
-                existing=db.table("ict_peer_prices").select("fetched_on").eq("asset",asset).eq("fetched_on",today).limit(1).execute().data
+                existing=db.table("ict_peer_prices").select("fetched_on").eq("asset",asset).eq("symbol",symbol).eq("fetched_on",today).limit(1).execute().data
                 if existing:continue
                 response=await client.get(TIME_SERIES_URL,params={"symbol":symbol,"interval":"1day","outputsize":180,"apikey":get_settings().twelvedata_api_key})
                 response.raise_for_status();payload=response.json()
                 if payload.get("status")=="error" or not isinstance(payload.get("values"),list):raise ValueError("Peer unavailable")
-                bars=clean_bars(payload["values"],now);validate_daily_bars(bars,now)
+                raw=[{"datetime":str(v["datetime"])[:10],**{k:float(v[k]) for k in ("open","high","low","close")}} for v in payload["values"]]
+                validate_daily_bars(raw,now)
+                bars=clean_bars(raw,now);validate_daily_bars(bars,now)
+                if len(bars)<21:raise ValueError("Insufficient completed peer history")
                 rows=[{"asset":asset,"symbol":symbol,"date":b["datetime"],"fetched_on":today,**{k:b[k] for k in ("open","high","low","close")}} for b in bars]
                 db.table("ict_peer_prices").upsert(rows,on_conflict="asset,date").execute();written+=len(rows)
-            except Exception as exc:errors[asset]=type(exc).__name__
+            except Exception as exc:errors[asset]=provider_error(exc)
     clear_cache();return {"rows_written":written,"peer_errors":errors}
 
 def setup_grade(primary,events,zones,targets,smt):
@@ -173,14 +183,14 @@ async def get_workspace(asset):
     daily=bars[-180:];events=structure_events(daily);zones=gap_zones(daily)+order_blocks(daily,events);ranges=range_map(daily);targets=rank_liquidity(daily,ranges)
     primary=await get_latest_decision(asset) or {}
     if not daily or (now.date()-datetime.fromisoformat(daily[-1]["datetime"]).date()).days>7 or (primary.get("contributing_factors") or {}).get("observation_date")!=(daily[-1]["datetime"] if daily else None):primary={}
-    try:peer=get_supabase().table("ict_peer_prices").select("date,open,high,low,close").eq("asset",asset).order("date",desc=True).limit(180).execute().data
+    try:peer=get_supabase().table("ict_peer_prices").select("date,open,high,low,close").eq("asset",asset).eq("symbol",PEERS[asset]).order("date",desc=True).limit(180).execute().data
     except Exception:peer=[]
     smt=smt_pair(daily,clean_bars([{"datetime":p["date"],**p} for p in peer],now))
     if smt["as_of"] and (now.date()-datetime.fromisoformat(smt["as_of"]).date()).days>7:smt["state"]="stale"
-    smt["peer"]=PEERS[asset]
+    smt["peer"]=PEER_LABELS[asset]
     try:advanced=await get_advanced(asset)
     except Exception:advanced={"sessions":[],"power_of_three":[]}
     return {"asset":asset,"version":VERSION,"as_of":daily[-1]["datetime"] if daily else None,"primary_bias":primary.get("decision","neutral"),
             "bars":daily[-90:],"structure":events[-15:],"zones":sorted(zones,key=lambda z:z["date"])[-30:],"ranges":ranges,"targets":targets,
             "opening":opening_levels(bars),"smt":smt,"setup":setup_grade(primary,events,zones,targets,smt),"sessions":advanced["sessions"],"power_of_three":advanced["power_of_three"],
-            "methodology":"Completed daily candles, confirmed pivots, heuristic liquidity/arrays and conservative setup grade. QQQ/SPY and spot gold/silver are proxies, not actual futures SMT. No news-direction input."}
+            "methodology":"Completed daily candles, confirmed pivots, heuristic liquidity/arrays and conservative setup grade. QQQ/SPY and spot gold/SLV silver ETF are proxies, not actual futures SMT. No news-direction input."}
