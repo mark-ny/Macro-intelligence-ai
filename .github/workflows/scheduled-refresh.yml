@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      BACKEND_URL: ${{ secrets.BACKEND_URL }}
+      BACKEND_URL: https://macro-intelligence-ai-backend.onrender.com
       REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
     steps:
       - name: Refresh modules and validate responses
