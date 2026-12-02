@@ -1,4 +1,5 @@
 from typing import Literal
+from datetime import date
 import csv
 import io
 from fastapi.responses import Response
@@ -10,6 +11,7 @@ from app.services import adaptive_model_service as model,paper_portfolio_service
 from app.services import rl_research_service as rl, model_evidence_service as evidence
 
 from app.services import strategy_lab_service as strategies
+from app.services import trading_academy_service as academy, market_replay_service as replay
 
 router=APIRouter()
 
@@ -77,3 +79,22 @@ async def strategy_report():
     for portfolio in report["portfolios"]:
         writer.writerows(portfolio["journal"])
     return Response(buf.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=strategy-journal-recent.csv","Cache-Control":"no-store"})
+
+
+@router.get("/academy")
+async def academy_status(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await academy.get_academy(asset)
+
+@router.post("/academy/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_academy():
+    return await academy.refresh_academy()
+
+@router.get("/replay/range")
+async def replay_range(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await replay.replay_range(asset)
+
+@router.get("/replay")
+async def replay_session(start:date,asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$"),
+                         index:int=Query(0,ge=0,lt=90),
+                         strategy:Literal["structure_target_v1","scaled_exit_v1","displacement_v1"]="structure_target_v1"):
+    return await replay.get_replay(asset,start.isoformat(),index,strategy)

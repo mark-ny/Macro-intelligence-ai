@@ -7,7 +7,6 @@ No live model promotion. Existing Q-learning remains a separate experiment.
 """
 import asyncio
 from datetime import datetime,timezone
-from statistics import mean
 from app.cache import ttl_cache,clear_cache
 from app.database import get_supabase
 from app.services.market_data_service import ASSET_SYMBOLS,get_stored_bars
@@ -43,8 +42,8 @@ def train_experiment(bars):
     n=len(bars)
     if n<MIN_HISTORY:raise ValueError("Insufficient history")
     split=int(n*.70)
-    # The last ten development bars cannot open a trade extending into
-    # the holdout. The simulator never sees bars after its segment.
+    # Fixed simulations reserve the final ten bars for exits. The
+    # development simulator never receives the holdout bars.
     dev={s:trade_summary(simulate(bars[:split],WARMUP-1,split,s)) for s in STRATEGIES}
     eligible=[s for s,r in dev.items() if r["closed"]>=MIN_TRADES and r["unresolved"]==0 and r["net_pnl_usd"]>0]
     chosen=max(eligible,key=lambda s:(dev[s]["net_pnl_usd"],-dev[s]["realized_drawdown_pct"],s)) if eligible else None
@@ -114,7 +113,8 @@ async def get_academy(asset):
     experiment=snapshot["metrics"] if snapshot else None
     forward=await get_evidence(asset)
     rl=await get_rl(asset)
-    peer=db.table("ict_peer_prices").select("date").eq("asset",asset).limit(500).execute().data
+    from app.services.ict_workspace_service import PEERS
+    peer=db.table("ict_peer_prices").select("date").eq("asset",asset).eq("symbol",PEERS[asset]).limit(500).execute().data
     stages=curriculum(experiment,forward,rl,len(peer))
     return {"asset":asset,"version":MODEL,"snapshot":snapshot,"stages":stages,
             "completed_levels":sum(s["status"]=="passed" for s in stages),"forward":forward,

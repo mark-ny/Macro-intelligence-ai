@@ -14,3 +14,9 @@ def test_replay_abstains_without_confirmation():
     assert thesis(bars(30))["bias"]=="neutral"
     r=simulate(bars(),180,240)
     assert r["equity"]==10000 and r["signals"]==0
+
+def test_replay_simulation_reveals_only_observed_outcomes():
+    r=replay_step(bars(),200,2)
+    assert r["simulation"]["realized_equity"]==10000
+    assert r["simulation"]["journal"]==[]
+    assert r["simulation"]["active"] is None
