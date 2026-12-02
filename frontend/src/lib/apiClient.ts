@@ -92,7 +92,28 @@ export interface ModelEvidence {
  candidate_mean_net_pct:number|null;baseline_mean_net_pct:number|null;mean_paired_difference_pct:number|null;descriptive_lower_bound_pct:number|null;
  status:string;automatic_promotion:boolean;cost_pct:number;methodology:string;trained_diagnostics?:ModelEvidence[];
 }
+export interface InstitutionalIndicator {
+ code:string;name:string;unit:string;cadence:string;value:number|null;change:number|null;yoy_pct:number|null;source_url:string;state:string;as_of:string|null;
+}
+export interface InstitutionalMacro {
+ checked_at:string;indicators:InstitutionalIndicator[];
+ balance_sheets:{bank:string;value:number|null;unit:string|null;yoy_pct:number|null;state:string;as_of:string|null;source_url:string}[];
+ liquidity_breadth:{expanding:number;contracting:number;flat:number;covered:number;total:number};
+ financial_regime:string;inflation_regime:string;cpi_yoy:number|null;core_pce_yoy:number|null;cpi_3m_annualized_pct:number|null;recession_smoothed_pct:number|null;sahm_rule_pp:number|null;sahm_signal:boolean|null;industrial_production_yoy:number|null;m2_yoy:number|null;
+ correlation:{assets:string[];matrix:(number|null)[][];samples:number;as_of:string|null;methodology:string};
+ us_liquidity:{date:string;usd_billions:number}[];
+ policy:{name:string;observation:{value:number|null;state:string;as_of:string|null}|null;fed_spread_pp:number|null}[];
+ fed_target_midpoint:{value:number;as_of:string}|null;methodology:string;
+}
+export interface CompetitionReport {
+ asset:string;champion:string;promotion:string;methodology:string;
+ models:{model_version:string;latest:{observation_date:string;generated_at:string;decision:string;baseline_decision:string;score:number;coverage:number;factors:{price_regime:string;financial_regime:string;inflation_regime:string;input_values?:Record<string,number|null>;weights?:Record<string,number>;contributions?:Record<string,number|null>;votes?:Record<string,string|null>;guard?:string;probability_up?:number;calibration_eligible?:boolean}}|null;evidence:{recorded:number;matured:number;non_overlapping:number;minimum_windows:number;status:string;candidate_mean_net_pct:number|null;baseline_mean_net_pct:number|null};drift:{status:string;windows:number;recent_edge_pct:number|null;prior_edge_pct:number|null}}[];
+ comparison:{common_windows:number;models:{model_version:string;mean_net_pct:number|null;champion_mean_net_pct:number|null;mean_edge_pct:number|null}[]};
+ calibrated_model:{run_date:string;observation_date:string;probability:number;forecast:string;training_samples:number;validation_samples:number;metrics:{calibration_samples:number;test_samples:number;brier:number;raw_brier:number;base_brier:number;calibration_eligible:boolean;reliability:{low:number;high:number;count:number;mean_prediction:number;observed_frequency:number}[];methodology:string}}|null;
+}
 export const api = {
+  institutionalMacro:()=>apiGet<InstitutionalMacro>("/api/intelligence/institutional",300),
+  competition:(asset:string)=>apiGet<CompetitionReport>(`/api/intelligence/competition?asset=${asset}`,180),
   reinforcementModel:(asset:string)=>apiGet<ReinforcementModel>(`/api/lab/reinforcement?asset=${asset}`,300),
   modelEvidence:(asset:string)=>apiGet<ModelEvidence>(`/api/lab/evidence?asset=${asset}`,120),
   adaptiveModel:(asset:string)=>apiGet<AdaptiveModel>(`/api/lab/models?asset=${asset}`,300),
