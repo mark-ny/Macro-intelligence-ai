@@ -120,12 +120,12 @@ async def deliver(key,asset,payload,body,token,chat):
     if not saved.data:return "unknown","DeliveryRecordNotUpdated"
     return status,error
 
-async def refresh_alerts():
+async def refresh_alerts(asset_filter=None,require_5m=False):
     enabled,token,chat=configuration()
     if not enabled:return {"state":"disabled","sent":0,"asset_errors":{}}
     if not valid_config(token,chat):return {"state":"configuration_required","sent":0,"asset_errors":{"telegram":"InvalidConfiguration"}}
     db=get_supabase();now=datetime.now(timezone.utc);sent=0;skipped={};errors={}
-    for asset in ASSET_SYMBOLS:
+    for asset in (ASSET_SYMBOLS if asset_filter is None else asset_filter):
         try:
             desk=(await get_desk(asset))["latest"]
             primary=await get_latest_decision(asset)
@@ -134,6 +134,11 @@ async def refresh_alerts():
             rows=db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(96).execute().data
             signal=opportunity(asset,desk,primary,max(dates) if dates else None,rows,now)
             if not signal:skipped[asset]="no_qualified_fresh_setup";continue
+            if require_5m:
+                from app.services.fast_scan_service import confirmation
+                five=db.table("entry_confirmation_bars").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(3).execute().data
+                if not confirmation(five,signal,now):skipped[asset]="no_five_minute_confirmation";continue
+                signal["confirmation"]="completed_5m_directional_break"
             key="setup:v1:"+asset+":"+signal["observation_date"]
             from app.services.signal_lifecycle_service import destination_hash,register_signal
             payload={**signal,"destination_hash":destination_hash(token,chat)}

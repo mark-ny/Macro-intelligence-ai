@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     telegram_reports_enabled: bool = False
     telegram_webhook_secret: str = ""
+    fast_scan_enabled: bool = False
+    fast_scan_5m_enabled: bool = False
 
     # Shared secret checked on POST /*/refresh so GitHub Actions (and only
     # GitHub Actions) can trigger background refreshes. Also doubles as the
