@@ -15,3 +15,14 @@ async def status():
 @router.post("/admin/test",dependencies=[Depends(verify_admin)])
 async def test():
     return await alerts.test_delivery()
+
+
+@router.post("/lifecycle/refresh",dependencies=[Depends(verify_refresh_token)])
+async def lifecycle_refresh():
+    from app.services.signal_lifecycle_service import refresh_lifecycles
+    return await refresh_lifecycles()
+
+@router.get("/admin/lifecycle",dependencies=[Depends(verify_admin)])
+async def lifecycle_status():
+    from app.services.signal_lifecycle_service import get_lifecycles
+    return await get_lifecycles()
