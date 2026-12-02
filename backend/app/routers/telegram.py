@@ -1,4 +1,5 @@
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter,Depends,Request,Header,HTTPException
+import json
 from app.deps import verify_admin,verify_refresh_token
 from app.services import telegram_alert_service as alerts
 
@@ -26,3 +27,27 @@ async def lifecycle_refresh():
 async def lifecycle_status():
     from app.services.signal_lifecycle_service import get_lifecycles
     return await get_lifecycles()
+
+
+@router.post("/reports/refresh",dependencies=[Depends(verify_refresh_token)])
+async def reports_refresh():
+    from app.services.telegram_management_service import refresh_reports
+    return await refresh_reports()
+
+@router.post("/admin/register-webhook",dependencies=[Depends(verify_admin)])
+async def register_webhook():
+    from app.services.telegram_management_service import register_webhook
+    return await register_webhook()
+
+@router.post("/webhook")
+async def webhook(request:Request,x_telegram_bot_api_secret_token:str=Header(default="")):
+    from app.services.telegram_management_service import webhook_allowed,handle_command
+    if not webhook_allowed(x_telegram_bot_api_secret_token):raise HTTPException(401,"Unauthorized webhook")
+    chunks=[];size=0
+    async for chunk in request.stream():
+        size+=len(chunk)
+        if size>32768:raise HTTPException(413,"Payload too large")
+        chunks.append(chunk)
+    try:update=json.loads(b"".join(chunks))
+    except (ValueError,UnicodeDecodeError):raise HTTPException(400,"Invalid payload") from None
+    return await handle_command(update)

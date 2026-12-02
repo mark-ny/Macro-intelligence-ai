@@ -112,6 +112,7 @@ jobs:
           done
           if [ "$alert_ready" = 1 ]; then refresh telegram || failed=1; fi
           if [ "$intraday_ready" = 1 ]; then refresh telegram/lifecycle || failed=1; fi
+          refresh telegram/reports || failed=1
           for module in lab/strategies lab/academy/XAUUSD lab/academy/NQ lab/continuous-learning/XAUUSD lab/continuous-learning/NQ; do
             refresh "$module" || failed=1
           done
