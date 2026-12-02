@@ -117,6 +117,7 @@ export interface PerformanceSummary {
   asset: string;
   win_rate: number | null;
   avg_pnl_pct: number | null;
+  max_drawdown_pct: number | null;
   total_decisions: number;
   last_updated: string | null;
 }

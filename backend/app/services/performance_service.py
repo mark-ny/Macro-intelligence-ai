@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from app.cache import ttl_cache
 from app.database import get_supabase
+from app.services.history_service import EVALUATION_VERSION
 
 ASSETS = ["XAUUSD", "NQ"]
 
@@ -32,13 +33,14 @@ async def _compute_metrics_for_asset(supabase, asset: str) -> dict:
         supabase.table("historical_outcomes")
         .select("outcome, pnl_pct, evaluated_at")
         .eq("asset", asset)
+        .eq("evaluation_version", EVALUATION_VERSION)
         .order("evaluated_at")
         .execute()
     )
     rows = result.data
     wins = sum(1 for r in rows if r["outcome"] == "win")
     losses = sum(1 for r in rows if r["outcome"] == "loss")
-    pnls = [r["pnl_pct"] for r in rows if r["pnl_pct"] is not None]
+    pnls = [float(r["pnl_pct"]) for r in rows if r["pnl_pct"] is not None]
 
     return {
         "win_rate": round(wins / (wins + losses), 4) if (wins + losses) > 0 else None,
@@ -70,32 +72,6 @@ async def refresh_performance_metrics() -> dict:
 
 @ttl_cache(seconds=900)
 async def get_performance_summary(asset: str) -> dict:
-    supabase = get_supabase()
-    result = (
-        supabase.table("performance_metrics")
-        .select("metric_type, value, date")
-        .eq("asset", asset)
-        .order("date", desc=True)
-        .limit(30)  # a handful of days across 3 metric types
-        .execute()
-    )
-
-    latest_by_metric: dict[str, dict] = {}
-    for row in result.data:
-        if row["metric_type"] not in latest_by_metric:
-            latest_by_metric[row["metric_type"]] = row
-
-    win_rate_row = latest_by_metric.get("win_rate")
-    avg_pnl_row = latest_by_metric.get("avg_pnl_pct")
-
-    # total_decisions isn't stored as its own metric row set, so read it
-    # fresh — it's a cheap count query, not worth persisting separately.
-    total = supabase.table("historical_outcomes").select("id", count="exact").eq("asset", asset).execute()
-
-    return {
-        "asset": asset,
-        "win_rate": win_rate_row["value"] if win_rate_row else None,
-        "avg_pnl_pct": avg_pnl_row["value"] if avg_pnl_row else None,
-        "total_decisions": total.count or 0,
-        "last_updated": win_rate_row["date"] if win_rate_row else None,
-    }
+    # Read corrected outcomes rather than displaying old cached metric rows.
+    metrics = await _compute_metrics_for_asset(get_supabase(), asset)
+    return {"asset": asset, **metrics, "last_updated": datetime.now(timezone.utc).date().isoformat()}

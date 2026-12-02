@@ -96,10 +96,17 @@ async def get_stored_bars(asset: str, days_back: int | None = None) -> list[dict
     if days_back is not None:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
         query = query.gte("date", cutoff)
-    result = query.order("date").execute()
+    rows = []
+    offset = 0
+    while True:
+        result = query.order("date").range(offset, offset + 499).execute()
+        rows.extend(result.data)
+        if len(result.data) < 500:
+            break
+        offset += 500
     return [
         {"datetime": r["date"], "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"]}
-        for r in result.data
+        for r in rows
     ]
 
 
