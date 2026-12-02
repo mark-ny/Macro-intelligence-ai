@@ -1,0 +1,45 @@
+name: Production backend smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/backend-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      BACKEND_URL: https://macro-intelligence-ai-backend.onrender.com
+    steps:
+      - name: Verify service health and database reads
+        run: |
+          set -eu
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 100 --retry 2 --retry-delay 5 "$BACKEND_URL/api/health" -o health.json
+          python -c 'import json; assert json.load(open("health.json"))["status"] == "ok"'
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 90 "$BACKEND_URL/api/performance/summary?asset=XAUUSD" -o performance.json
+          python -c 'import json; data=json.load(open("performance.json")); assert data["asset"] == "XAUUSD" and "total_decisions" in data'
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 90 "$BACKEND_URL/api/ict/signals?asset=XAUUSD&limit=1" -o ict.json
+          python -c 'import json; assert isinstance(json.load(open("ict.json")), list)'
+          echo "Health and database-backed reads passed."
+      - name: Verify refresh endpoints reject unauthenticated requests
+        run: |
+          set -eu
+          code="$(curl --silent --show-error --max-time 45 -o /dev/null -w '%{http_code}' -X POST "$BACKEND_URL/api/market-data/refresh")"
+          test "$code" = 401
+      - name: Verify OpenRouter inference (one short request)
+        run: |
+          set -eu
+          code="$(curl --silent --show-error --max-time 90 -o chat.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"Reply with the word READY only. This is a connectivity test, not a market question."}]}' "$BACKEND_URL/api/chat/message")"
+          if [ "$code" != 200 ]; then
+            echo "::error::Chat smoke test returned HTTP $code"
+            exit 1
+          fi
+          python -c 'import json; data=json.load(open("chat.json")); assert isinstance(data.get("reply"),str) and data["reply"].strip() and "ready" in data["reply"].lower()'
+          echo "OpenRouter inference passed."
