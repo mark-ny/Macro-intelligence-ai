@@ -58,6 +58,17 @@ async def safe_unhandled_error(request: Request, exc: Exception):
     return JSONResponse(status_code=500,content={"detail":"Internal service error"})
 
 
+@app.middleware("http")
+async def response_security(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Frame-Options"]="DENY"
+    if request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations")):
+        response.headers["Cache-Control"]="no-store"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

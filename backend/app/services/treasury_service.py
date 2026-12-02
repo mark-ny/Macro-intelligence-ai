@@ -58,8 +58,12 @@ async def _fetch_fred_series(series_id: str, days_back: int = 400) -> list[dict]
         "sort_order": "asc",
     }
     async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.get(FRED_BASE_URL, params=params)
-        response.raise_for_status()
+        try:
+            response = await client.get(FRED_BASE_URL, params=params)
+        except httpx.HTTPError:
+            raise RuntimeError("FRED transport unavailable") from None
+        if response.is_error:
+            raise RuntimeError(f"FRED returned HTTP {response.status_code}")
         payload = response.json()
 
     return [
