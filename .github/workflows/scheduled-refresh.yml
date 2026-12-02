@@ -113,6 +113,8 @@ jobs:
           # Optional intraday entitlement must not stop daily ingestion.
           refresh intelligence/intraday || { echo "::warning::Intraday refresh failed; check provider entitlement"; macro_failed=1; }
           refresh lab/research || macro_failed=1
+          refresh intelligence/institutional || macro_failed=1
+          refresh intelligence/competition || macro_failed=1
           exit "$macro_failed"
       - name: Record refresh result
         if: always()

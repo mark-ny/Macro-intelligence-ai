@@ -6,6 +6,8 @@ from pydantic import BaseModel,Field,AwareDatetime,FiniteFloat
 from app.deps import verify_refresh_token,verify_admin
 from app.services import advanced_ict_service as ict, macro_context_service as macro, research_forecast_service as research
 
+from app.services import institutional_macro_service as institutional, calibrated_model_service as calibration, ensemble_research_service as ensemble
+
 router=APIRouter()
 
 class Expectation(BaseModel):
@@ -58,3 +60,21 @@ async def agents(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
             "event_risk_agent":{"known_surprises":len([s for s in m["surprises"] if s["actual"] is not None])},
             "risk_agent":{"coverage":latest["coverage"] if latest else None,"observed_at":latest["observation_date"] if latest else None},
             "synthesis":latest["decision"] if latest else None,"mode":"deterministic specialist research, no autonomous execution"}
+
+
+@router.get("/institutional")
+async def institutional_macro():
+    return await institutional.get_institutional()
+
+@router.get("/competition")
+async def competition(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await ensemble.get_competition(asset)
+
+@router.post("/institutional/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_institutional():
+    return await institutional.refresh_institutional()
+
+@router.post("/competition/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh_competition():
+    trained=await calibration.refresh_calibrated()
+    return {"calibrated":trained,"competition":await ensemble.refresh_ensemble()}
