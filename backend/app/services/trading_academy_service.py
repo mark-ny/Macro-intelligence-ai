@@ -44,7 +44,9 @@ def train_experiment(bars):
     split=int(n*.70)
     # Fixed simulations reserve the final ten bars for exits. The
     # development simulator never receives the holdout bars.
-    dev={s:trade_summary(simulate(bars[:split],WARMUP-1,split,s)) for s in STRATEGIES}
+    development_bars=bars[:split]
+    development_cache={}
+    dev={s:trade_summary(simulate(development_bars,WARMUP-1,split,s,analysis_cache=development_cache)) for s in STRATEGIES}
     eligible=[s for s,r in dev.items() if r["closed"]>=MIN_TRADES and r["unresolved"]==0 and r["net_pnl_usd"]>0]
     chosen=max(eligible,key=lambda s:(dev[s]["net_pnl_usd"],-dev[s]["realized_drawdown_pct"],s)) if eligible else None
     # If no strategy meets training gate, do not search the holdout.
@@ -64,9 +66,10 @@ def train_experiment(bars):
             "holdout_gate":bool(test and test["closed"]>=MIN_TRADES and test["unresolved"]==0 and test["net_pnl_usd"]>0 and test["realized_drawdown_pct"]<=10),
             "methodology":"One frozen 70/30 chronological experiment. Three predefined risk-sized strategies compete on development data only. No historical macro or peer input; holdout never chooses the strategy. Flat cash is the zero-return hurdle, not a proof of advantage over other strategies. Unresolved positions are counted; no forced exit."}
 
-async def refresh_academy():
+async def refresh_academy(asset_filter=None):
     db=get_supabase();now=datetime.now(timezone.utc);written=0;errors={}
-    for asset in ASSET_SYMBOLS:
+    if asset_filter is not None and asset_filter not in ASSET_SYMBOLS:raise ValueError("Unknown asset")
+    for asset in ([asset_filter] if asset_filter else ASSET_SYMBOLS):
         try:
             existing=db.table("adaptive_model_runs").select("id").eq("asset",asset).eq("model_version",MODEL).limit(1).execute().data
             if existing:continue

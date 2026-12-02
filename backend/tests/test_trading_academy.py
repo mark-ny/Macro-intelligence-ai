@@ -8,7 +8,7 @@ def test_holdout_not_used_to_select(monkeypatch):
     from datetime import date,timedelta
     bars=[{"datetime":(date(2020,1,1)+timedelta(days=i)).isoformat(),"open":100,"high":101,"low":99,"close":100} for i in range(800)]
     calls=[]
-    def fake(b,first,last,strategy):
+    def fake(b,first,last,strategy,**kwargs):
         calls.append((len(b),first,last,strategy))
         return {"trades":[],"equity":10000,"cancelled":0,"signals":0,"unresolved":0}
     monkeypatch.setattr(a,"simulate",fake)

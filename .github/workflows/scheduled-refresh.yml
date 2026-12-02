@@ -105,7 +105,7 @@ jobs:
           # The primary engine reads completed prices directly. News/other
           # context failures are reported, but never block its execution.
           refresh ai-decision || failed=1
-          for module in history performance notifications lab/research intelligence/competition intelligence/peers intelligence/desk lab/strategies lab/academy; do
+          for module in history performance notifications lab/research intelligence/competition intelligence/peers intelligence/desk lab/strategies lab/academy/XAUUSD lab/academy/NQ; do
             refresh "$module" || failed=1
           done
           exit "$failed"
