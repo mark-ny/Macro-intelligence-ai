@@ -134,7 +134,32 @@ export interface StrategyLab {
  journal:{id:string;asset:string;direction:string;status:string;observation_date:string;generated_at:string;stop:number;target:number;net_pnl_usd:number|null;thesis:{grade:string;support:string[];conflicts:string[]};state:{entry_price?:number;entry_date?:string;risk_usd?:number;reason?:string;fills?:{date:string;price:number;quantity:number;reason:string}[]}}[]}[];
  methodology:string;
 }
+export interface AcademyExperimentSummary {
+ closed:number;wins:number;losses:number;realized_equity:number;realized_drawdown_pct:number;profit_factor:number|null;loss_reasons:Record<string,number>;signals:number;cancelled:number;unresolved:number;net_pnl_usd:number;
+}
+export interface AcademyReport {
+ asset:string;version:string;completed_levels:number;automatic_promotion:boolean;methodology:string;
+ stages:{level:number;name:string;goal:string;status:string;criterion_met:boolean;requirement:string}[];
+ snapshot:{run_date:string;observation_date:string;training_samples:number;validation_samples:number;metrics:{development:Record<string,AcademyExperimentSummary>;selected_strategy:string|null;holdout:AcademyExperimentSummary|null;train_end:string;holdout_start:string;holdout_end:string;training_bars:number;holdout_bars:number;holdout_gate:boolean;methodology:string}}|null;
+ forward:{status:string;non_overlapping:number;minimum_windows:number;candidate_mean_net_pct:number|null;baseline_mean_net_pct:number|null};
+ rl:{forecast:string;model_version:string;metrics:{mean_net_return_pct:number|null;baseline_mean_net_return_pct:number|null;status:string}}|null;
+}
+export interface ReplayRange {
+ asset:string;earliest_start:string|null;latest:string|null;max_steps:number;resolution:string;observations:number;
+}
+export interface ReplayStep {
+ state:string;index:number;earliest_start?:string;as_of?:string;version?:string;
+ bars?:{datetime:string;open:number;high:number;low:number;close:number}[];
+ analysis?:{bias:string;guard:string;score:number;coverage:number;structure:{side:number;broken_level:number;invalidation:number;confirmed_at:string}|null;targets:{level:number;distance_pct:number}[];timeframes?:Record<string,number|null>};
+ events?:{date:string;kind:string;side:number;level:number}[];
+ zones?:{date:string;kind:string;side:number;low:number;high:number;status:string}[];
+ simulation?:{strategy:string;realized_equity:number;signals:number;cancelled:number;unresolved:number;journal:{direction:string;generated_at:string;entry_date:string|null;exit_date:string|null;net_pnl_usd:number;reason:string}[];active:{status:string;direction:string;generated_at:string;stop:number;target:number;entry_price:number|null;entry_date:string|null}|null};
+ methodology?:string;
+}
 export const api = {
+  academy:(asset:string)=>apiGet<AcademyReport>(`/api/lab/academy?asset=${encodeURIComponent(asset)}`,300),
+  replayRange:(asset:string)=>apiGet<ReplayRange>(`/api/lab/replay/range?asset=${encodeURIComponent(asset)}`,300),
+
   ictWorkspace:(asset:string)=>apiGet<IctWorkspace>(`/api/intelligence/workspace?asset=${asset}`,120),
   researchDesk:(asset:string)=>apiGet<DeskReport>(`/api/intelligence/desk?asset=${asset}`,120),
   strategyLab:()=>apiGet<StrategyLab>("/api/lab/strategies",120),
