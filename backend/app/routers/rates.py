@@ -12,7 +12,7 @@ async def snapshot():
     try:
         return await rates_service.get_rate_snapshot()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load rate snapshot: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load rate snapshot") from exc
 
 
 @router.get("/history")
@@ -23,7 +23,7 @@ async def history(
     try:
         return await rates_service.get_rate_history(series=series, days=days)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load rate history: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load rate history") from exc
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_token)])

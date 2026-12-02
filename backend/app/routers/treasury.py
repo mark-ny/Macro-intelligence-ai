@@ -14,7 +14,7 @@ async def yield_curve():
     try:
         return await treasury_service.get_yield_curve()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load yield curve: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load yield curve") from exc
 
 
 @router.get("/history", response_model=list[YieldHistoryPoint])
@@ -26,7 +26,7 @@ async def history(
     try:
         return await treasury_service.get_yield_history(series=series, days=days)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load yield history: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load yield history") from exc
 
 
 @router.post("/refresh", response_model=RefreshResult, dependencies=[Depends(verify_refresh_token)])

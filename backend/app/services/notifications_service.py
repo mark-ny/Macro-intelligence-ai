@@ -17,6 +17,7 @@ hourly doesn't spam the same event repeatedly.
 from datetime import datetime, timedelta, timezone
 
 from app.database import get_supabase
+from app.services.data_status_service import get_data_status
 
 
 def _get_all_user_ids(supabase) -> list[str]:
@@ -143,11 +144,49 @@ async def check_upcoming_calendar_events(supabase, user_ids: list[str]) -> int:
     return created
 
 
+async def check_data_alerts(supabase,user_ids):
+    if not user_ids:return 0
+    status=await get_data_status()
+    day=datetime.now(timezone.utc).date().isoformat()
+    alerts=[s for s in status["sources"] if s["state"] in ("stale","missing","unavailable","invalid")]
+    rows=[]
+    for alert in alerts:
+        event=f"data_{alert['source']}_{day}"
+        for uid in user_ids:
+            rows.append({"user_id":uid,"type":"data_health","title":f"Data health: {alert['source']}","body":f"Observation {alert['as_of'] or 'missing'}; status {alert['state']}. Treat affected analysis cautiously.","event_key":event})
+    total=0
+    for i in range(0,len(rows),500):
+        r=supabase.table("notifications").upsert(rows[i:i+500],on_conflict="user_id,event_key",ignore_duplicates=True).execute()
+        total+=len(r.data or [])
+    return total
+
+
+async def check_surprise_alerts(supabase,user_ids):
+    if not user_ids:return 0
+    cutoff=(datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
+    events=supabase.table("economic_expectations").select("id,event_name,unit,expected,actual,actual_captured_at").gte("actual_captured_at",cutoff).limit(100).execute().data
+    rows=[]
+    for event in events:
+        if event["actual"] is None:continue
+        surprise=round(float(event["actual"])-float(event["expected"]),6)
+        for uid in user_ids:
+            rows.append({"user_id":uid,"type":"economic_surprise","title":f"Release recorded: {event['event_name']}",
+                         "body":f"Actual {event['actual']}, expected {event['expected']}, surprise {surprise:+g} {event['unit']}. Operator-sourced data.",
+                         "event_key":f"surprise_{event['id']}"})
+    total=0
+    for i in range(0,len(rows),500):
+        r=supabase.table("notifications").upsert(rows[i:i+500],on_conflict="user_id,event_key",ignore_duplicates=True).execute()
+        total+=len(r.data or [])
+    return total
+
+
 async def refresh_notifications() -> dict:
     supabase = get_supabase()
     all_user_ids = _get_all_user_ids(supabase)
 
     return {
+        "economic_surprises": await check_surprise_alerts(supabase,_filter_by_pref(supabase,all_user_ids,"economic_surprises")),
+        "data_health": await check_data_alerts(supabase, _filter_by_pref(supabase,all_user_ids,"data_health")),
         "curve_inversion": await check_curve_inversion(
             supabase, _filter_by_pref(supabase, all_user_ids, "curve_inversion")
         ),

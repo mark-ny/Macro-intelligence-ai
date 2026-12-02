@@ -11,6 +11,9 @@ from app.services import (
     dxy_service,
     data_status_service,
     macro_indicators_service,
+    macro_context_service,
+    advanced_ict_service,
+    research_forecast_service,
     history_service,
     ict_service,
     ipda_service,
@@ -40,6 +43,9 @@ SYSTEM_PROMPT = (
 )
 
 FUNCTION_DECLARATIONS = [
+    {"name":"get_macro_context","description":"Central-bank rate divergence, aligned net liquidity proxy and sourced surprise records.","parameters":{"type":"object","properties":{}}},
+    {"name":"get_advanced_ict","description":"Liquidity targets, heuristic pattern candidates, and intraday session coverage.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}},
+    {"name":"get_research_forecasts","description":"Experimental shadow-model forecast and paired prospective evaluation; not a production trade signal.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}},
     {"name": "get_macro_indicators", "description": "Real yields, volatility, credit spreads, inflation, labor and liquidity observations, with dates.", "parameters": {"type": "object", "properties": {}}},
     {"name": "get_data_freshness", "description": "Observation dates and freshness. Use before current-market claims.", "parameters": {"type": "object", "properties": {}}},
     {
@@ -175,6 +181,15 @@ def _safe_json(value):
 async def _run_tool(name: str, tool_input: dict) -> dict | list:
     """Executes one tool call. Output size directly drives token cost per
     turn, so this stays lean rather than passing whole raw rows through."""
+    if name == "get_macro_context":
+        return await macro_context_service.get_context()
+
+    if name == "get_advanced_ict":
+        return await advanced_ict_service.get_advanced(tool_input["asset"])
+
+    if name == "get_research_forecasts":
+        return await research_forecast_service.get_research(tool_input["asset"])
+
     if name == "get_macro_indicators":
         return await macro_indicators_service.get_indicators()
 

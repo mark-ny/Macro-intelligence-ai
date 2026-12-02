@@ -12,7 +12,7 @@ async def snapshot():
     try:
         return await dxy_service.get_dxy_snapshot()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load DXY snapshot: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load DXY snapshot") from exc
 
 
 @router.get("/history")
@@ -20,7 +20,7 @@ async def history(days: int = Query(180, ge=7, le=1825)):
     try:
         return await dxy_service.get_dxy_history(days=days)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load DXY history: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load DXY history") from exc
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_token)])

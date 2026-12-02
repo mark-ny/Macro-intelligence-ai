@@ -11,7 +11,7 @@ async def signals(asset: str = Query("XAUUSD", pattern="^(XAUUSD|NQ)$"), limit: 
     try:
         return await ict_service.get_latest_signals(asset=asset, limit=limit)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to load ICT signals: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to load ICT signals") from exc
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_token)])

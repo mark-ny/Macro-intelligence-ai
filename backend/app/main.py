@@ -2,6 +2,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.requests import Request
+import logging
 
 from app.config import get_settings
 from app.services.data_status_service import get_data_status
@@ -10,6 +13,8 @@ from app.deps import verify_refresh_token
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.routers import (
     ai_decision,
+    intelligence,
+    research_lab,
     chat,
     dxy,
     history,
@@ -47,6 +52,23 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+@app.exception_handler(Exception)
+async def safe_unhandled_error(request: Request, exc: Exception):
+    logging.getLogger(__name__).error("Unhandled %s on %s", type(exc).__name__, request.url.path)
+    return JSONResponse(status_code=500,content={"detail":"Internal service error"})
+
+
+@app.middleware("http")
+async def response_security(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Frame-Options"]="DENY"
+    if request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations")):
+        response.headers["Cache-Control"]="no-store"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -61,6 +83,8 @@ app.include_router(news.router, prefix="/api/news", tags=["Economic News"])
 app.include_router(dxy.router, prefix="/api/dxy", tags=["DXY"])
 app.include_router(market_data.router, prefix="/api/market-data", tags=["Market Data"])
 app.include_router(ict.router, prefix="/api/ict", tags=["ICT Analysis"])
+app.include_router(research_lab.router, prefix="/api/lab", tags=["Research Lab"])
+app.include_router(intelligence.router, prefix="/api/intelligence", tags=["Intelligence Suite"])
 app.include_router(ai_decision.router, prefix="/api/ai-decision", tags=["AI Decision"])
 app.include_router(macro_analysis.router, prefix="/api/macro-analysis", tags=["Macro Analysis"])
 app.include_router(ipda.router, prefix="/api/ipda", tags=["IPDA"])

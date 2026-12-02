@@ -10,4 +10,4 @@ async def data_ranges(symbol: str = Query("XAUUSD", pattern="^(XAUUSD|NQ)$")):
     try:
         return await ipda_service.get_ipda_data_ranges(symbol)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to compute IPDA data ranges: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Failed to compute IPDA data ranges") from exc
