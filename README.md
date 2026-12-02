@@ -212,3 +212,7 @@ random secret of at least 32 characters in both backend and GitHub Actions.
 ## AI assistant (OpenRouter)
 
 Set `OPENROUTER_API_KEY` in Render, with `OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free`. The assistant uses the OpenRouter chat-completions API and read-only dashboard tools. Paid model IDs are rejected. The default single-process budget is 45 upstream calls per rolling day and 15 per minute, including tool rounds; provider/account limits still apply and local counters reset when the service restarts. Do not expose the key in frontend variables. No Gemini SDK or key is required.
+
+## Production data integrity and macro monitor
+
+The freshness dashboard reports observation dates, not live quote availability. The new macro monitor uses FRED series DFII10, VIXCLS, BAMLH0A0HYM2, PCEPILFE, UNRATE, PAYEMS, ICSA, WALCL, GDPC1. Observations may be revised; do not use this data for vintage-aware backtests. The monitor is not a new weighted trade signal. Apply migration 0007 before deployment; it also provides the service-role-only rolling OpenRouter request quota, which survives backend restarts. Legacy decision outcomes remain preserved while the historical evaluator can grade v2 records.

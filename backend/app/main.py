@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.services.data_status_service import get_data_status
+from app.services import macro_indicators_service
+from app.deps import verify_refresh_token
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.routers import (
     ai_decision,
@@ -80,3 +82,13 @@ async def health():
 @app.get("/api/data-status", tags=["Health"])
 async def data_status():
     return await get_data_status()
+
+
+@app.get("/api/macro-indicators", tags=["Macro Indicators"])
+async def macro_indicators():
+    return await macro_indicators_service.get_indicators()
+
+
+@app.post("/api/macro-indicators/refresh", dependencies=[Depends(verify_refresh_token)], tags=["Macro Indicators"])
+async def refresh_macro_indicators():
+    return await macro_indicators_service.refresh_indicators()

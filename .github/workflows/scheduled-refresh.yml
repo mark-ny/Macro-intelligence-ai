@@ -64,6 +64,10 @@ jobs:
             echo "::error::Derived analysis skipped because raw input refresh failed"
             exit 1
           fi
+          # Expanded macro observations are diagnostic, not a prerequisite for the legacy decision model.
+          macro_failed=0
+          refresh macro-indicators || macro_failed=1
           for module in ict top-down ai-decision history performance notifications; do
             refresh "$module" || exit 1
           done
+          exit "$macro_failed"

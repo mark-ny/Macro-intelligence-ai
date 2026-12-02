@@ -10,9 +10,19 @@ from app.services import chat_service as chat
 def config(monkeypatch):
     settings = Settings(openrouter_api_key="test-key", openrouter_model="nvidia/nemotron-3.5-super-vl:free")
     monkeypatch.setattr(chat, "get_settings", lambda: settings)
-    chat._provider_hits.clear()
+    from types import SimpleNamespace
+    requests = []
+    class FakeDatabase:
+        def rpc(self, name, params):
+            assert name == "reserve_openrouter_request"
+            def execute():
+                allowed = len(requests) < min(params["p_daily"], params["p_minute"])
+                if allowed:
+                    requests.append(1)
+                return SimpleNamespace(data=allowed)
+            return SimpleNamespace(execute=execute)
+    monkeypatch.setattr(chat, "get_supabase", lambda: FakeDatabase())
     yield settings
-    chat._provider_hits.clear()
 
 
 @pytest.mark.asyncio
@@ -44,7 +54,6 @@ async def test_tool_round(monkeypatch):
     ]
     assert await chat.get_chat_response([{"role": "user", "content": "Gold?"}]) == "Gold snapshot"
     assert route.call_count == 2
-    assert len(chat._provider_hits) == 2
     import json
     assert json.loads(route.calls.last.request.content)["messages"][-1]["tool_call_id"] == "call1"
 
