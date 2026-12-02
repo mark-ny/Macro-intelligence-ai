@@ -88,9 +88,9 @@ export interface ReinforcementModel {
  metrics:{evaluated:number;folds:number;turnover_units:number;mean_net_return_pct:number|null;baseline_mean_net_return_pct:number|null;additive_drawdown_pct:number|null;baseline_additive_drawdown_pct:number|null;cost_per_turnover_pct:number;status:string;methodology:string};
 }
 export interface ModelEvidence {
- asset:string;recorded:number;matured:number;non_overlapping:number;minimum_windows:number;
+ asset:string;model_version:string;recorded:number;matured:number;non_overlapping:number;minimum_windows:number;
  candidate_mean_net_pct:number|null;baseline_mean_net_pct:number|null;mean_paired_difference_pct:number|null;descriptive_lower_bound_pct:number|null;
- status:string;automatic_promotion:boolean;cost_pct:number;methodology:string;
+ status:string;automatic_promotion:boolean;cost_pct:number;methodology:string;trained_diagnostics?:ModelEvidence[];
 }
 export const api = {
   reinforcementModel:(asset:string)=>apiGet<ReinforcementModel>(`/api/lab/reinforcement?asset=${asset}`,300),

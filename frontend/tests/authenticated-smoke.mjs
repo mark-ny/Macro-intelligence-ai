@@ -10,15 +10,20 @@ async function run(role,email,password){
    await page.goto(base+"/login",{waitUntil:"domcontentloaded"});
    await page.getByLabel("Email",{exact:true}).fill(email);
    await page.getByLabel("Password",{exact:true}).fill(password);
+   const loginResponse=page.waitForResponse(r=>r.url().includes("/auth/v1/token?grant_type=password")&&r.request().method()==="POST",{timeout:60000});
    await page.getByRole("button",{name:"Log in",exact:true}).click();
+   const auth=await loginResponse;
+   assert.equal(auth.status(),200);
+   const {access_token}=await auth.json();
+   assert.ok(typeof access_token==="string" && access_token.length>0);
+   const protectedResponse=await fetch(backend+"/api/lab/admin/status",{headers:{Authorization:"Bearer "+access_token}});
+   assert.equal(protectedResponse.status,role==="admin"?200:403);
    await page.waitForURL(u=>u.pathname==="/",{timeout:60000});
    await page.goto(base+"/settings",{waitUntil:"domcontentloaded"});
    await page.getByText("Risk tolerance",{exact:true}).waitFor({timeout:30000});
    await page.goto(base+"/notifications",{waitUntil:"domcontentloaded"});
    await page.getByRole("heading",{name:"Notifications",exact:true}).waitFor();
-   const api=page.waitForResponse(r=>r.url()===backend+"/api/lab/admin/status"&&r.request().method()==="GET",{timeout:30000});
-   // Ordinary users must not trigger the admin status call at all.
-   if(role==="ordinary")api.catch(()=>{});
+   const api=role==="admin"?page.waitForResponse(r=>r.url()===backend+"/api/lab/admin/status"&&r.request().method()==="GET",{timeout:30000}):null;
    await page.goto(base+"/admin",{waitUntil:"domcontentloaded"});
    if(role==="admin"){
      const response=await api;

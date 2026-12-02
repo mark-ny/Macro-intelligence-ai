@@ -44,8 +44,11 @@ def reward(prices,i,position,target):
 def greedy(q,state,position):
     row=q[state+(position+1,)]
     # Equal Q-values favor flat exposure instead of an arbitrary short.
-    best=np.flatnonzero(np.isclose(row,np.max(row),atol=1e-10,rtol=0))
-    return min((ACTIONS[int(i)] for i in best),key=lambda a:(abs(a),a))
+    best=max(float(row[0]),float(row[1]),float(row[2]))
+    for action in (0,-1,1):
+        if best-float(row[action+1])<=1e-10:
+            return action
+    return 0
 
 def train(prices,states,stop,epochs=12):
     """stop is exclusive; no update accesses prices[stop] or later."""
