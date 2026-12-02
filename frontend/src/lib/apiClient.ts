@@ -48,6 +48,17 @@ export interface MacroIndicators {
   indicators: { series: string; name: string; unit: string; value: number | null; change: number | null; change_from: string | null; state: string; as_of: string | null; source_url: string; yoy_pct?: number | null }[];
 }
 
+export interface ResearchForecast {
+  asset: string;
+  model_version: string;
+  evaluated: number;
+  candidate_mean_pct: number | null;
+  baseline_mean_pct: number | null;
+  status: string;
+  methodology: string;
+  latest: { observation_date: string; generated_at: string; decision: string; score: number; coverage: number; baseline_decision: string; factors: Record<string, number | null> } | null;
+}
+
 export const api = {
   macroIndicators: () => apiGet<MacroIndicators>("/api/macro-indicators", 300),
   dataStatus: () => apiGet<DataStatus>("/api/data-status", 60),
@@ -82,6 +93,7 @@ export const api = {
   },
 
   aiDecision: {
+    research: (asset: string) => apiGet<ResearchForecast>(`/api/ai-decision/research?asset=${asset}`),
     latest: (asset: string) => apiGet<AiDecision | null>(`/api/ai-decision/latest?asset=${asset}`),
   },
 

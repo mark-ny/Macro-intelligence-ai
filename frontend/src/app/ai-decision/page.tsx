@@ -7,9 +7,11 @@ const DECISION_COLOR: Record<string, string> = {
 };
 
 export default async function AiDecisionPage() {
-  const [gold, nasdaq] = await Promise.all([
+  const [gold, nasdaq, goldResearch, nasdaqResearch] = await Promise.all([
     api.aiDecision.latest("XAUUSD"),
     api.aiDecision.latest("NQ"),
+    api.aiDecision.research("XAUUSD"),
+    api.aiDecision.research("NQ"),
   ]);
 
   return (
@@ -23,7 +25,9 @@ export default async function AiDecisionPage() {
       </div>
 
       <DecisionCard title="Gold (XAU/USD)" decision={gold} />
-      <DecisionCard title="Nasdaq (NQ)" decision={nasdaq} />
+      <DecisionCard title="Nasdaq (QQQ proxy)" decision={nasdaq} />
+      <ResearchCard title="Gold research" research={goldResearch} />
+      <ResearchCard title="Nasdaq proxy research" research={nasdaqResearch} />
     </div>
   );
 }
@@ -61,11 +65,31 @@ function DecisionCard({
             />
           </div>
           <p className="mt-1 text-xs text-muted">
-            Confidence: {Math.round(decision.confidence * 100)}%
+            Heuristic score strength: {Math.round(decision.confidence * 100)}% (not win probability)
           </p>
           <p className="mt-3 text-sm text-ink">{decision.rationale}</p>
         </>
       )}
     </section>
   );
+}
+
+
+function ResearchCard({title, research}: {title: string; research: Awaited<ReturnType<typeof api.aiDecision.research>>}) {
+  return <section className="rounded border border-border bg-panel p-5">
+    <h2 className="font-display text-lg font-medium text-ink">{title}</h2>
+    <p className="mt-1 text-xs text-muted">Experimental shadow model. Production decisions are unchanged.</p>
+    {!research?.latest ? <p className="mt-3 text-sm text-muted">No prospective observation recorded yet.</p> : <>
+      <p className="mt-3 text-sm text-ink">Candidate: {research.latest.decision} · Baseline: {research.latest.baseline_decision}</p>
+      <p className="text-xs text-muted">Completed bar {research.latest.observation_date} · Coverage {Math.round(research.latest.coverage * 100)}% · Signed score {research.latest.score}</p>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {Object.entries(research.latest.factors).map(([name, value]) => <div key={name} className="rounded border border-border p-2 text-xs">
+          <div className="capitalize text-muted">{name.replace(/_/g," ")}</div>
+          <div className="text-ink">{value === null ? "Unavailable" : value > 0 ? "Bullish" : value < 0 ? "Bearish" : "Neutral"}</div>
+        </div>)}
+      </div>
+      <p className="mt-3 text-xs text-muted">Evaluated pairs: {research.evaluated} · Candidate mean: {research.candidate_mean_pct ?? "—"}% · Baseline mean: {research.baseline_mean_pct ?? "—"}%</p>
+      <p className="mt-1 text-xs text-muted">{research.methodology}</p>
+    </>}
+  </section>;
 }

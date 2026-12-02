@@ -216,3 +216,7 @@ Set `OPENROUTER_API_KEY` in Render, with `OPENROUTER_MODEL=nvidia/nemotron-3.5-s
 ## Production data integrity and macro monitor
 
 The freshness dashboard reports observation dates, not live quote availability. The new macro monitor uses FRED series DFII10, VIXCLS, BAMLH0A0HYM2, PCEPILFE, UNRATE, PAYEMS, ICSA, WALCL, GDPC1. Observations may be revised; do not use this data for vintage-aware backtests. The monitor is not a new weighted trade signal. Apply migration 0007 before deployment; it also provides the service-role-only rolling OpenRouter request quota, which survives backend restarts. Legacy decision outcomes remain preserved while the historical evaluator can grade v2 records.
+
+## Prospective research model
+
+Migration 0008 stores immutable, completed-daily-bar research forecasts. The candidate combines real-yield, volatility, credit, dollar and multi-timeframe structure heuristics, with an asset-specific weighting and missing-data gate. It runs in shadow mode: no production decision or executed trade is changed. The baseline and candidate are evaluated using identical future five-session returns. No historical macro revisions are passed off as point-in-time training data. Daily ICT forecast snapshots are recorded separately from detector events and graded after the existing ten-session horizon. Neither model is a trained RL agent or calibrated probability estimator.

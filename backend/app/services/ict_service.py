@@ -709,7 +709,7 @@ def build_learning_record(
 
         "signal_type": signal["type"],
 
-        "signal_direction": signal["direction"],
+        "signal_direction": "snapshot" if signal["type"] == "daily_forecast" else signal["direction"],
 
         "price": signal["price"],
 
@@ -853,11 +853,15 @@ async def refresh_ict_signals(timeframe: str = "1D") -> dict:
             _build_signal_row(asset, timeframe, signal, structure, bias, ote, premium_discount)
             for signal in signals
         ]
-        learning_rows = [
-            build_learning_record(asset, structure, bias, signal)
-            for signal in signals
-            if signal["datetime"][:10] == bars[-1]["datetime"][:10]
-        ]
+        # Record a prospective daily forecast even on quiet days. Distinct
+        # from the detector's historical events; one per completed bar.
+        latest = bars[-1]
+        age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(latest["datetime"][:10]).date()).days
+        learning_rows = [build_learning_record(asset, structure, bias, {
+            "type": "daily_forecast",
+            "direction": "bullish" if bias["bias"] == "BUY" else "bearish" if bias["bias"] == "SELL" else "neutral",
+            "price": latest["close"], "datetime": latest["datetime"],
+        })] if age <= 7 else []
 
         # ict_signals: full upsert (ignore_duplicates NOT set) — every
         # refresh should overwrite the bias/trend/OTE context on existing
