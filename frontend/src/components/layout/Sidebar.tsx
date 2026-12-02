@@ -36,6 +36,7 @@ const NAV_ITEMS = [
   { href: "/dxy", label: "DXY forecast", icon: Banknote },
   { href: "/ict", label: "ICT analysis", icon: CandlestickChart },
   { href: "/intelligence", label: "Intelligence lab", icon: Telescope },
+  { href: "/institutional", label: "Institutional research", icon: Landmark },
   { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
   { href: "/history", label: "Historical learning", icon: History },
   { href: "/research-lab", label: "Research & paper portfolio", icon: BarChart3 },

@@ -34,6 +34,9 @@ SERIES={
  "DTWEXBGS":("Broad trade-weighted US dollar","index","daily",10),
  "DGS10":("10-year Treasury yield","%","daily",7),
  "SP500":("S&P 500 cash index","index","daily",7),
+ "SAHMREALTIME":("Real-time Sahm recession indicator","percentage points","monthly",75),
+ "FORTREASNET69995":("Foreign net purchases of US Treasuries, all countries","USD millions","monthly",120),
+ "FORLTTOTALNET69995":("Foreign net purchases of all US long-term securities, all countries","USD millions","monthly",120),
 }
 # Legacy data reused, not fetched again.
 REUSE={"WALCL","DFII10","VIXCLS","BAMLH0A0HYM2","PCEPILFE","UNRATE","PAYEMS","GDPC1"}
@@ -141,6 +144,16 @@ async def get_institutional():
         return item.get("yoy_pct") if item.get("state")=="recent" else None
     cpi=recent_yoy("CPIAUCSL");core=recent_yoy("PCEPILFE");nfci=recent_value("NFCI");vix=recent_value("VIXCLS")
     rec=recent_value("RECPROUSM156N")
+    sahm=recent_value("SAHMREALTIME")
+    cpi_values=values["CPIAUCSL"]
+    cpi_dates=sorted(cpi_values)
+    cpi_runrate=None
+    if cpi is not None and len(cpi_dates)>=4:
+        end=datetime.fromisoformat(cpi_dates[-1]);year=end.year;month=end.month-3
+        if month<=0:year-=1;month+=12
+        start=f"{year:04d}-{month:02d}-01"
+        if start in cpi_values and cpi_values[start]>0:
+            cpi_runrate=round(((cpi_values[cpi_dates[-1]]/cpi_values[start])**4-1)*100,3)
     # Financial conditions are diagnostics, not causal predictions.
     risk="unknown" if nfci is None or vix is None else "risk_off" if nfci>0.25 or vix>=25 else "risk_on" if nfci<0 and vix<20 else "mixed"
     prior_core=None
@@ -152,6 +165,6 @@ async def get_institutional():
     # Forward inflation compensation includes risk/liquidity premia, not a forecast.
     return {"checked_at":now.isoformat(),"indicators":list(indicators.values()),"balance_sheets":banks,"liquidity_breadth":breadth,
             "financial_regime":risk,"inflation_regime":inflation,"cpi_yoy":cpi,"core_pce_yoy":core,
-            "recession_smoothed_pct":rec,"industrial_production_yoy":recent_yoy("INDPRO"),"m2_yoy":recent_yoy("M2SL"),
+            "recession_smoothed_pct":rec,"sahm_rule_pp":sahm,"sahm_signal":None if sahm is None else sahm>=.5,"cpi_3m_annualized_pct":cpi_runrate,"industrial_production_yoy":recent_yoy("INDPRO"),"m2_yoy":recent_yoy("M2SL"),
             "correlation":corr,"us_liquidity":context["liquidity"],"policy":context["policy"],"fed_target_midpoint":context["fed_target_midpoint"],
-            "methodology":"Published macro observations, not point-in-time vintage data. Balance-sheet breadth uses local-currency year-over-year growth and is not total world liquidity. Smoothed recession probability is a lagged coincident measure, not a forward forecast. Inflation compensation includes risk and liquidity premia. Capital flows are not inferred from price changes."}
+            "methodology":"Published macro observations, not point-in-time vintage data. Balance-sheet breadth uses local-currency year-over-year growth and is not total world liquidity. Smoothed recession probability is a lagged coincident measure, not a forward forecast. Inflation compensation includes risk and liquidity premia. CPI three-month annualized growth is a mechanical run-rate, not a forecast. Capital flow data are reported TIC net purchases, not changes in holdings or price-based estimates."}
