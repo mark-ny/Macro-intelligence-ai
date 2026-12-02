@@ -81,7 +81,8 @@ async function sendMessage(text: string) {
   const id = ++requestId;
   const controller = new AbortController();
   activeRequest = controller;
-  const next: ChatMessage[] = [...state.messages, { role: "user", content: trimmed }].slice(-MAX_STORED_MESSAGES) as ChatMessage[];
+  const userMessage: ChatMessage = { role: "user", content: trimmed };
+  const next = [...state.messages, userMessage].slice(-MAX_STORED_MESSAGES);
   publish({ messages: next, loading: true, error: null }, true);
   try {
     const history = next.slice(-MAX_HISTORY_MESSAGES);
@@ -103,10 +104,13 @@ async function sendMessage(text: string) {
       publish({ error: "The assistant hit a problem. Try again in a moment." });
       return;
     }
-    const data = await res.json();
+    const data: unknown = await res.json();
     if (id !== requestId) return;
-    if (typeof data.reply !== "string") throw new Error("Invalid assistant response");
-    publish({ messages: [...state.messages, { role: "assistant", content: data.reply }].slice(-MAX_STORED_MESSAGES) }, true);
+    if (typeof data !== "object" || data === null || !("reply" in data) || typeof data.reply !== "string") {
+      throw new Error("Invalid assistant response");
+    }
+    const assistantMessage: ChatMessage = { role: "assistant", content: data.reply };
+    publish({ messages: [...state.messages, assistantMessage].slice(-MAX_STORED_MESSAGES) }, true);
   } catch {
     if (id === requestId) publish({ error: "Couldn't reach the assistant — check your connection." });
   } finally {
