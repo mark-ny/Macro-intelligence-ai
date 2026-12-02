@@ -25,7 +25,7 @@ This produces decision-support output, not investment advice — the
 dashboard's footer disclaimer applies here specifically.
 """
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.database import get_supabase
 
@@ -38,21 +38,26 @@ FACTOR_WEIGHTS: dict[str, dict[str, float]] = {
 NEUTRAL_BAND = 0.5  # |score| below this -> "neutral"
 
 
+def _cutoff(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+
+
 async def _get_curve_inversion(supabase) -> bool | None:
     result = (
         supabase.table("treasury_yields")
         .select("series, date, value")
         .in_("series", ["10Y", "2Y"])
+        .gte("date", _cutoff(7))
         .order("date", desc=True)
         .limit(10)
         .execute()
     )
-    latest: dict[str, float] = {}
+    latest: dict[str, dict] = {}
     for row in result.data:
         if row["series"] not in latest:
-            latest[row["series"]] = row["value"]
-    if "10Y" in latest and "2Y" in latest:
-        return latest["10Y"] - latest["2Y"] < 0
+            latest[row["series"]] = row
+    if "10Y" in latest and "2Y" in latest and latest["10Y"]["date"] == latest["2Y"]["date"]:
+        return latest["10Y"]["value"] - latest["2Y"]["value"] < 0
     return None
 
 
@@ -64,6 +69,7 @@ async def _get_rate_expectation(supabase) -> str | None:
         supabase.table("interest_rates")
         .select("series, date, value")
         .eq("series", "FEDFUNDS")
+        .gte("date", _cutoff(65))
         .order("date", desc=True)
         .limit(1)
         .execute()
@@ -76,6 +82,7 @@ async def _get_rate_expectation(supabase) -> str | None:
         supabase.table("treasury_yields")
         .select("value")
         .eq("series", "2Y")
+        .gte("date", _cutoff(7))
         .order("date", desc=True)
         .limit(1)
         .execute()
@@ -92,7 +99,7 @@ async def _get_rate_expectation(supabase) -> str | None:
 
 async def _get_dxy_trend(supabase) -> str | None:
     result = (
-        supabase.table("dxy_forecasts").select("trend").order("created_at", desc=True).limit(1).execute()
+        supabase.table("dxy_forecasts").select("trend").gte("created_at", _cutoff(7)).order("created_at", desc=True).limit(1).execute()
     )
     return result.data[0]["trend"] if result.data else None
 
@@ -102,6 +109,7 @@ async def _get_ict_direction(supabase, asset: str) -> str | None:
         supabase.table("ict_signals")
         .select("direction")
         .eq("asset", asset)
+        .gte("detected_at", _cutoff(7))
         .order("detected_at", desc=True)
         .limit(1)
         .execute()
@@ -114,6 +122,7 @@ async def _get_news_sentiment(supabase, asset: str) -> str | None:
         supabase.table("economic_news")
         .select("sentiment, related_asset")
         .in_("related_asset", [asset, "both"])
+        .gte("published_at", _cutoff(3))
         .order("published_at", desc=True)
         .limit(20)
         .execute()

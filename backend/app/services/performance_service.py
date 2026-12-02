@@ -29,15 +29,22 @@ def _max_drawdown_pct(ordered_pnls: list[float]) -> float:
 
 
 async def _compute_metrics_for_asset(supabase, asset: str) -> dict:
-    result = (
+    query = (
         supabase.table("historical_outcomes")
-        .select("outcome, pnl_pct, evaluated_at")
+        .select("id, outcome, pnl_pct, evaluated_at, exit_date")
         .eq("asset", asset)
         .eq("evaluation_version", EVALUATION_VERSION)
-        .order("evaluated_at")
-        .execute()
+        .order("exit_date")
+        .order("id")
     )
-    rows = result.data
+    rows = []
+    offset = 0
+    while True:
+        batch = query.range(offset, offset + 499).execute().data
+        rows.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += 500
     wins = sum(1 for r in rows if r["outcome"] == "win")
     losses = sum(1 for r in rows if r["outcome"] == "loss")
     pnls = [float(r["pnl_pct"]) for r in rows if r["pnl_pct"] is not None]
@@ -47,6 +54,7 @@ async def _compute_metrics_for_asset(supabase, asset: str) -> dict:
         "avg_pnl_pct": round(sum(pnls) / len(pnls), 3) if pnls else None,
         "max_drawdown_pct": _max_drawdown_pct(pnls) if pnls else None,
         "total_decisions": len(rows),
+        "last_updated": max((r["evaluated_at"] for r in rows), default=None),
     }
 
 
@@ -74,4 +82,4 @@ async def refresh_performance_metrics() -> dict:
 async def get_performance_summary(asset: str) -> dict:
     # Read corrected outcomes rather than displaying old cached metric rows.
     metrics = await _compute_metrics_for_asset(get_supabase(), asset)
-    return {"asset": asset, **metrics, "last_updated": datetime.now(timezone.utc).date().isoformat()}
+    return {"asset": asset, **metrics}

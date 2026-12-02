@@ -28,9 +28,13 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    start_scheduler()
-    yield
-    shutdown_scheduler()
+    if settings.enable_internal_scheduler:
+        start_scheduler()
+    try:
+        yield
+    finally:
+        if settings.enable_internal_scheduler:
+            shutdown_scheduler()
 
 
 app = FastAPI(
