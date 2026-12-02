@@ -7,11 +7,23 @@ from pydantic import BaseModel, Field, FiniteFloat
 from app.deps import verify_refresh_token,verify_admin
 from app.services import adaptive_model_service as model,paper_portfolio_service as paper,operations_service as ops
 
+from app.services import rl_research_service as rl, model_evidence_service as evidence
+
 router=APIRouter()
 
 @router.get("/models")
 async def models(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
     return await model.get_model(asset)
+
+@router.get("/reinforcement")
+async def reinforcement(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    return await rl.get_model(asset)
+
+@router.get("/evidence")
+async def forward_evidence(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    result=await evidence.get_evidence(asset)
+    result["trained_diagnostics"]=[await evidence.get_evidence(asset,v) for v in evidence.DIAGNOSTIC_MODELS.values()]
+    return result
 
 @router.get("/paper")
 async def portfolio():
@@ -29,7 +41,7 @@ async def portfolio_report():
 
 @router.post("/research/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
-    return {"adaptive":await model.refresh_models(),"paper":await paper.refresh_portfolio()}
+    return {"adaptive":await model.refresh_models(),"reinforcement":await rl.refresh_rl(),"diagnostics":await evidence.refresh_model_diagnostics(),"paper":await paper.refresh_portfolio()}
 
 @router.get("/admin/status",dependencies=[Depends(verify_admin)])
 async def status():
