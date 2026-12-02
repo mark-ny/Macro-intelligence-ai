@@ -9,6 +9,12 @@ def test_admin_and_refresh_protected():
     assert client.get("/api/telegram/admin/status").status_code==401
     assert client.post("/api/telegram/admin/test").status_code==401
     assert client.post("/api/telegram/refresh").status_code==401
+    assert client.get("/api/telegram/admin/lifecycle").status_code==401
+    assert client.post("/api/telegram/admin/register-webhook").status_code==401
+    assert client.post("/api/telegram/lifecycle/refresh").status_code==401
+    assert client.post("/api/telegram/reports/refresh").status_code==401
+    assert client.post("/api/telegram/webhook",json={}).status_code==401
+    assert client.post("/api/lab/continuous-learning/NQ/refresh").status_code==401
     result=client.get("/api/health")
     assert result.status_code==200
     assert result.headers["x-content-type-options"]=="nosniff"

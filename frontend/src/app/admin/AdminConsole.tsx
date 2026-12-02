@@ -40,6 +40,22 @@ function TelegramControls(){
  <p className="text-xs text-muted">Uncertain deliveries are not retried automatically; this prioritizes avoiding duplicate alerts over guaranteed delivery. A sending record without confirmation requires review.</p></section>
 }
 
+type Lifecycle={configured:boolean;enabled:boolean;signals:{signal_key:string;asset:string;status:string;updated_at:string;state:{signal:{instrument:string;direction:string;entry:number;entry_limit:number;stop:number;targets:{price:number}[]};entry_seen:boolean;targets_hit:number;events:{code:string;at:string;price:number|null}[]}}[]};
+function LifecycleControls(){
+ const [data,setData]=useState<Lifecycle|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState("");
+ useEffect(()=>{let active=true;adminRequest("/api/telegram/admin/lifecycle").then(r=>{if(active)setData(r)}).catch(()=>{if(active)setNotice("Lifecycle status unavailable")});return()=>{active=false}},[]);
+ async function action(register:boolean){
+   setBusy(true);setNotice("");
+   try{
+     if(register){const r=await adminRequest("/api/telegram/admin/register-webhook",{});setNotice("Webhook: "+r.status)}
+     setData(await adminRequest("/api/telegram/admin/lifecycle"));
+   }catch{setNotice("Unable to confirm action")}
+   finally{setBusy(false)}
+ }
+ return <section className="space-y-3 rounded border border-border bg-panel p-4"><h2 className="font-display text-lg">Telegram lifecycle & commands</h2><p className="text-xs text-muted">Track entry-zone touches, TP milestones, stop levels, break-even review, expiry and ambiguous coverage. These are observations, not confirmed fills. Optional digests: TELEGRAM_REPORTS_ENABLED=true. Private-chat commands require a numeric personal chat ID and TELEGRAM_WEBHOOK_SECRET (32+ URL-safe characters).</p><div className="flex flex-wrap gap-2"><button disabled={busy||!data?.configured} onClick={()=>void action(true)} className="rounded border border-gold px-3 py-2 text-xs text-gold">Register private-chat commands</button><button disabled={busy} onClick={()=>void action(false)} className="rounded border border-border px-3 py-2 text-xs">Refresh lifecycle</button></div><p role="status" className="text-xs text-muted">{notice}</p><p className="text-xs text-muted">Commands: /signals, /bias, /performance, /status. Registration replaces the webhook for this bot and discards pending updates. Only the configured private chat may request data.</p>{!data?.signals.length?<p className="text-xs text-muted">No confirmed-delivery lifecycle records for the current destination.</p>:data.signals.map(r=><details key={r.signal_key} className="rounded border border-border p-3"><summary className="cursor-pointer text-sm">{r.state.signal.instrument} · {r.state.signal.direction} · {r.status.replace(/_/g," ")}</summary><p className="mt-2 text-xs">Reference {r.state.signal.entry} · Entry limit {r.state.signal.entry_limit} · SL {r.state.signal.stop} · {r.state.targets_hit}/{r.state.signal.targets.length} targets observed</p>{r.state.events.map((ev,i)=><p key={i} className="mt-1 text-xs text-muted">{ev.at} · {ev.code.replace(/_/g," ")} {ev.price??""}</p>)}<p className="mt-1 text-xs text-muted">Updated {r.updated_at}</p></details>)}</section>
+}
 export function AdminConsole(){
  const [status,setStatus]=useState<Status|null>(null);
  const [message,setMessage]=useState("");
@@ -68,6 +84,7 @@ export function AdminConsole(){
  <h3 className="mt-3 text-sm">Refresh reports</h3>{status.runs.map(r=><p key={r.run_id+r.attempt} className="text-sm">{r.reported_at}: {r.result} · run {r.run_id} / {r.attempt}</p>)}
  <h3 className="mt-3 text-sm">Data sources</h3>{status.data_status.sources.map(s=><p key={s.source} className="text-xs">{s.source}: {s.state} · {s.as_of??"Missing"}</p>)}</>}</section>
  <TelegramControls/>
+ <LifecycleControls/>
  <section className="rounded border border-border bg-panel p-4 space-y-3"><h2 className="font-display text-lg">Sourced economic expectations</h2><p className="text-xs text-muted">Release time is entered in your local timezone. Record the expectation before publication; actuals only after release.</p>
  {Object.entries(event).map(([k,v])=><label className="block text-sm" key={k}>{k.replace(/_/g," ")}<input type={k==="release_at"?"datetime-local":k==="expected"?"number":"text"} step={k==="expected"?"any":undefined} className="block w-full rounded border border-border bg-bg px-2 py-2" value={v} onChange={e=>setEvent({...event,[k]:e.target.value})}/></label>)}
  <button disabled={busy} onClick={()=>submit("expectation")} className="rounded bg-gold text-bg p-2">Record expectation</button>

@@ -135,7 +135,10 @@ async def refresh_alerts():
             signal=opportunity(asset,desk,primary,max(dates) if dates else None,rows,now)
             if not signal:skipped[asset]="no_qualified_fresh_setup";continue
             key="setup:v1:"+asset+":"+signal["observation_date"]
-            status,error=await deliver(key,asset,signal,message(signal),token,chat)
+            from app.services.signal_lifecycle_service import destination_hash,register_signal
+            payload={**signal,"destination_hash":destination_hash(token,chat)}
+            status,error=await deliver(key,asset,payload,message(signal),token,chat)
+            if status in ("sent","duplicate"):await register_signal(key,signal,token,chat)
             if status=="sent":sent+=1
             elif status=="duplicate":skipped[asset]="already_claimed"
             else:errors[asset]=error or "DeliveryFailed"
@@ -145,6 +148,8 @@ async def refresh_alerts():
 async def admin_status():
     enabled,token,chat=configuration()
     rows=get_supabase().table("telegram_alert_deliveries").select("asset,status,created_at,finished_at,error_code,payload").order("created_at",desc=True).limit(20).execute().data
+    for row in rows:
+        row["payload"].pop("destination_hash",None)
     return {"enabled":enabled,"token_configured":bool(token),"chat_configured":bool(chat),"valid_configuration":valid_config(token,chat),"recent":rows}
 
 async def test_delivery():

@@ -42,3 +42,7 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      - key: TELEGRAM_REPORTS_ENABLED
+        value: "false"
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false

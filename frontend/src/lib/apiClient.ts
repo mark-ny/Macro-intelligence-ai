@@ -156,7 +156,29 @@ export interface ReplayStep {
  simulation?:{strategy:string;realized_equity:number;signals:number;cancelled:number;unresolved:number;journal:{direction:string;generated_at:string;entry_date:string|null;exit_date:string|null;net_pnl_usd:number;reason:string}[];active:{status:string;direction:string;generated_at:string;stop:number;target:number;entry_price:number|null;entry_date:string|null}|null};
  methodology?:string;
 }
+export interface LearningMetrics {
+ steps:number; candidate_mean_pct?:number|null; baseline_mean_pct?:number|null; paired_difference_pct?:number|null; descriptive_lower_pct?:number|null;
+ candidate_drawdown_pct?:number; baseline_drawdown_pct?:number; turnover?:number; actions?:Record<string,number>; loss_reasons?:Record<string,number>; status:string;
+ training_bars?:number;validation_bars?:number;train_end?:string;validation_start?:string;validation_end?:string;start?:string;end?:string;
+}
+export interface LearningCohort {
+ id:string;asset:string;version:string;observation_date:string;frozen_at:string;historical:LearningMetrics;forward:LearningMetrics|null;evaluated_at:string|null;
+}
+export interface ContinuousLearning {
+ asset:string;version:string;latest:LearningCohort|null;history:LearningCohort[];forward_cohorts:number;forward_steps:number;automatic_promotion:boolean;retrain_new_bars:number;prospective_bars_required:number;methodology:string;
+}
+export interface TerminalSignal {
+ asset:string;instrument:string;direction:string;entry:number;entry_limit:number;stop:number;targets:{price:number;rr:number}[];grade:string;score:number;quote_at:string;expires_at:string;support:string[];model_status:string;
+}
+export interface InstitutionalTerminal {
+ asset:string;checked_at:string;series:Record<"15m"|"daily"|"weekly"|"monthly",IctWorkspace["bars"]>;
+ workspace:IctWorkspace;candidate:TerminalSignal|null;desk:DeskReport["latest"];
+ learning:{forward_cohorts:number;forward_steps:number;latest:LearningCohort|null};data_status:DataStatus;methodology:string;
+}
 export const api = {
+ terminal:(asset:string)=>apiGet<InstitutionalTerminal>(`/api/intelligence/terminal?asset=${asset}`,60),
+ continuousLearning:(asset:string)=>apiGet<ContinuousLearning>(`/api/lab/continuous-learning?asset=${asset}`,120),
+
   academy:(asset:string)=>apiGet<AcademyReport>(`/api/lab/academy?asset=${encodeURIComponent(asset)}`,300),
   replayRange:(asset:string)=>apiGet<ReplayRange>(`/api/lab/replay/range?asset=${encodeURIComponent(asset)}`,300),
 

@@ -102,3 +102,14 @@ async def replay_session(start:date,asset:str=Query("XAUUSD",pattern="^(XAUUSD|N
                          index:int=Query(0,ge=0,lt=90),
                          strategy:Literal["structure_target_v1","scaled_exit_v1","displacement_v1"]="structure_target_v1"):
     return await replay.get_replay(asset,start.isoformat(),index,strategy)
+
+
+@router.get("/continuous-learning")
+async def learning_report(asset:Literal["XAUUSD","NQ"]="XAUUSD"):
+    from app.services.continuous_learning_service import get_learning
+    return await get_learning(asset)
+
+@router.post("/continuous-learning/{asset}/refresh",dependencies=[Depends(verify_refresh_token)])
+async def learning_refresh(asset:Literal["XAUUSD","NQ"]):
+    from app.services.continuous_learning_service import refresh_learning
+    return await refresh_learning(asset)

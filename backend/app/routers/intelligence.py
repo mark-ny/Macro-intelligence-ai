@@ -97,3 +97,9 @@ async def research_desk(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
 @router.post("/desk/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh_desk():
     return await desk.refresh_desk()
+
+
+@router.get("/terminal")
+async def terminal(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
+    from app.services.terminal_service import terminal as build_terminal
+    return await build_terminal(asset)
