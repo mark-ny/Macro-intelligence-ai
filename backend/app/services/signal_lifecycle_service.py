@@ -92,8 +92,9 @@ async def register_signal(key,signal,token,chat):
     if not records or records[0]["status"]!="sent" or not records[0]["finished_at"]:return
     d=destination_hash(token,chat)
     if records[0]["payload"].get("destination_hash")!=d:return
-    db.table("signal_lifecycles").upsert({"signal_key":key,"asset":signal["asset"],"destination_hash":d,"status":"waiting",
-        "state":initial_state(signal,records[0]["finished_at"])},on_conflict="signal_key",ignore_duplicates=True).execute()
+    original={k:v for k,v in records[0]["payload"].items() if k!="destination_hash"}
+    db.table("signal_lifecycles").upsert({"signal_key":key,"asset":original["asset"],"destination_hash":d,"status":"waiting",
+        "state":initial_state(original,records[0]["finished_at"])},on_conflict="signal_key",ignore_duplicates=True).execute()
 
 async def refresh_lifecycles():
     enabled,token,chat=configuration()
