@@ -19,8 +19,7 @@ export default async function AiDecisionPage() {
       <div>
         <h1 className="font-display text-2xl font-medium text-ink">AI decision engine</h1>
         <p className="mt-1 text-sm text-muted">
-          A transparent, rules-based synthesis of every module above — not a black box, and not
-          financial advice.
+          Price action leads every directional decision. Macro and news provide context only. Confirmed market structure, liquidity and multi-timeframe evidence determine whether the engine takes a directional view or abstains. Not financial advice.
         </p>
       </div>
 
@@ -78,7 +77,7 @@ function DecisionCard({
 function ResearchCard({title, research}: {title: string; research: Awaited<ReturnType<typeof api.aiDecision.research>>}) {
   return <section className="rounded border border-border bg-panel p-5">
     <h2 className="font-display text-lg font-medium text-ink">{title}</h2>
-    <p className="mt-1 text-xs text-muted">Experimental shadow model. Production decisions are unchanged.</p>
+    <p className="mt-1 text-xs text-muted">Versioned price-first policy evaluation against the former macro/news rules. Earlier research history remains separate.</p>
     {!research?.latest ? <p className="mt-3 text-sm text-muted">No prospective observation recorded yet.</p> : <>
       <p className="mt-3 text-sm text-ink">Candidate: {research.latest.decision} · Baseline: {research.latest.baseline_decision}</p>
       <p className="text-xs text-muted">Completed bar {research.latest.observation_date} · Coverage {Math.round(research.latest.coverage * 100)}% · Signed score {research.latest.score}</p>

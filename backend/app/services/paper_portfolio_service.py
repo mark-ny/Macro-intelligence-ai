@@ -70,4 +70,4 @@ async def get_portfolio():
     realized=sum(float(r["net_pnl_usd"]) for r in rows if r["status"]=="closed")
     exposure=sum(float(r["notional_usd"]) for r in rows if r["status"]!="closed")
     return {"starting_cash":STARTING_CASH,"realized_pnl":round(realized,2),"realized_equity":round(STARTING_CASH+realized,2),"reserved_notional":exposure,"positions":rows[:30],
-        "closed_count":sum(r["status"]=="closed" for r in rows),"methodology":"Shared simulated portfolio. Fixed $500 notional per asset, one active position per asset, next completed close, five-session exit, 10 bps round-trip cost. No live execution, leverage, intraday stop fills or unrealized mark-to-market."}
+        "closed_count":sum(r["status"]=="closed" for r in rows),"methodology":"Shared simulated portfolio; new entries follow the versioned price-first policy, existing positions finish their original horizon. Fixed $500 notional per asset, one active position per asset, next completed close, five-session exit, 10 bps round-trip cost. No live execution, leverage, intraday stop fills or unrealized mark-to-market."}

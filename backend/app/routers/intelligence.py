@@ -54,8 +54,8 @@ async def agents(asset:str=Query("XAUUSD",pattern="^(XAUUSD|NQ)$")):
     def agent(keys):
         values=[factors[k] for k in keys if factors.get(k) is not None]
         return {"state":"available" if values else "unavailable","score":round(sum(values)/len(values),3) if values else None,"inputs":{k:factors.get(k) for k in keys}}
-    return {"asset":asset,"macro_agent":agent(["real_yields","dollar","volatility","credit"]),
-            "structure_agent":agent(["daily","weekly","monthly"]),
+    return {"asset":asset,"macro_agent":{"state":"context_only","score":None,"inputs":{"note":"Macro observations do not set direction"}},
+            "structure_agent":agent(["structure","liquidity","timeframes","intermarket","learning"]),
             "liquidity_agent":{"nearest":a["liquidity"][:3],"as_of":a["daily_as_of"]},
             "event_risk_agent":{"known_surprises":len([s for s in m["surprises"] if s["actual"] is not None])},
             "risk_agent":{"coverage":latest["coverage"] if latest else None,"observed_at":latest["observation_date"] if latest else None},
