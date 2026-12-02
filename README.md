@@ -242,3 +242,5 @@ For administrator provisioning, the owner must identify the exact intended exist
 Trained supervised and RL-from-flat forecasts also receive independent prospective five-session diagnostic records against a 20-session momentum baseline. The RL diagnostic is not a forward evaluation of the sequential policy, which remains an offline research model.
 
 The new CI also runs on fix/upgrade/maintenance branch pushes. Lock generation and authenticated production smoke jobs are restricted to main; test credentials are supplied only to the validation and test steps. CPU-intensive Q-learning runs in a worker thread, with a bounded 1,600-observation history.
+
+After the generated lockfiles are merged, backend/requirements.in is the direct dependency manifest. The existing Render command `pip install -r backend/requirements.txt` installs exclusively from the hash-verified lock, so no dashboard build-command change is necessary. CI requires both lockfiles. Update the manifests via reviewed changes and regenerate locks through the maintenance workflow. The backend lock targets Linux x86_64 with Python 3.12; developers on other platforms need a separate compatible lock.
