@@ -10,3 +10,12 @@ def test_confirmation_and_inversion():
 def test_missing_smt_and_unconfirmed_grade():
     assert smt_pair([],[])["state"]=="insufficient_data"
     assert not setup_grade({},[],[],[],{})["eligible"]
+
+def test_peer_symbols_and_sanitized_provider_error():
+    import httpx
+    from app.services.ict_workspace_service import PEERS,PEER_LABELS,provider_error
+    assert PEERS=={"XAUUSD":"SLV","NQ":"SPY"}
+    assert "ETF proxy" in PEER_LABELS["XAUUSD"]
+    req=httpx.Request("GET","https://example.invalid/?apikey=secret")
+    exc=httpx.HTTPStatusError("provider failure",request=req,response=httpx.Response(403,request=req))
+    assert provider_error(exc)=="HTTPStatus403"
