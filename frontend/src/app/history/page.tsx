@@ -31,7 +31,7 @@ export default async function HistoryPage() {
         <h2 className="font-display text-lg font-medium text-ink">Recent gold outcomes</h2>
         {!goldOutcomes || goldOutcomes.length === 0 ? (
           <p className="mt-3 text-sm text-muted">
-            No graded decisions yet — decisions are evaluated 5 days after they're made, via{" "}
+            No graded decisions yet — decisions are evaluated five trading sessions after the next completed session close, via{" "}
             <code className="font-mono text-ink">POST /api/history/refresh</code>.
           </p>
         ) : (

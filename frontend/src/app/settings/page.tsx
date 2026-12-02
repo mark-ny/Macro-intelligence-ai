@@ -58,12 +58,16 @@ export default function SettingsPage() {
       }
       setUserId(data.user.id);
 
-      const { data: row } = await supabase
+      const { data: row, error: loadError } = await supabase
         .from("user_settings")
         .select("risk_tolerance, watchlist, theme, notification_prefs")
         .eq("user_id", data.user.id)
         .maybeSingle();
 
+      if (loadError) {
+        setError("Unable to load your settings. Please reload and try again.");
+        return;
+      }
       const loaded: UserSettings = row
         ? { ...DEFAULT_SETTINGS, ...row, notification_prefs: row.notification_prefs ?? {} }
         : { ...DEFAULT_SETTINGS, theme: getStoredTheme() };
@@ -96,11 +100,19 @@ export default function SettingsPage() {
       return;
     }
     setSaving(true);
-    const supabase = createClient();
-    await supabase.from("user_settings").upsert({ user_id: userId, ...settings });
-    setSaving(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setError(null);
+    setSaved(false);
+    try {
+      const supabase = createClient();
+      const { error: saveError } = await supabase.from("user_settings").upsert({ user_id: userId, ...settings });
+      if (saveError) throw saveError;
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch {
+      setError("Unable to save settings. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -114,7 +126,7 @@ export default function SettingsPage() {
         {error && <p className="text-sm text-negative">{error}</p>}
         {!error && !settings && <p className="text-sm text-muted">Loading…</p>}
 
-        {!error && settings && (
+        {settings && (
           <>
             <label className="block">
               <span className="text-sm text-muted">Theme</span>
