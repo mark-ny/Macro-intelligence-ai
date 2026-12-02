@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { createClient } from "@/lib/supabase/client";
 import { FormField } from "@/components/ui/FormField";
+import { passwordPolicy, hasKnownExposure } from "@/lib/password-safety.mjs";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -20,6 +21,19 @@ export default function SignupPage() {
     setLoading(true);
     setError(null);
 
+    const policyError = passwordPolicy(password);
+    if (policyError) { setError(policyError); setLoading(false); return; }
+    try {
+      if (await hasKnownExposure(password)) {
+        setError("This password appears in known breach data. Choose a different password.");
+        setLoading(false);
+        return;
+      }
+    } catch {
+      setError("Password safety check is temporarily unavailable. Please try again.");
+      setLoading(false);
+      return;
+    }
     const supabase = createClient();
     const { data, error: signUpError } = await supabase.auth.signUp({ email, password });
 
@@ -67,6 +81,7 @@ export default function SignupPage() {
           onChange={setPassword}
           autoComplete="new-password"
         />
+        <p className="text-xs text-muted">Use a unique passphrase of at least 12 characters. We check known password exposures using only a five-character hash prefix, not your password.</p>
         {error && <p className="text-sm text-negative">{error}</p>}
         <button
           type="submit"
