@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     tickerall_account_id: str = ""
     tickerall_gold_symbol: str = ""
     tickerall_nasdaq_symbol: str = ""
+    tickerall_nasdaq_research_enabled: bool = False
     tickerall_history_enabled: bool = False
     tickerall_stream_enabled: bool = False
     tickerall_live_research_enabled: bool = False
