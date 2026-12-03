@@ -88,4 +88,18 @@ def scan():
     if not feed.configured() or not learning.symbol():return {"state":"disabled","qualified":[],"candidates":[]}
     frames=learning.load(160)
     five=learning.read("M5",24)
-    return calculate(frames,five,stream.snapshot()["quotes"].get(learning.symbol()),feed.now())
+    result=calculate(frames,five,stream.snapshot()["quotes"].get(learning.symbol()),feed.now())
+    # The raw technical radar remains visible for research. Only a frozen,
+    # forward-screened model can qualify an experimental paper entry.
+    from app.services import gold_broker_paper as paper,gold_signal_validation as validation
+    state=(paper.load_state(False) or {}).get("state",{})
+    raw=result["qualified"]
+    result["technical_qualified_count"]=len(raw)
+    if raw:
+        selected,evidence=validation.qualify_model(raw,learning.features(frames),state,validation.selected_policy(state))
+        result["qualified"]=selected
+        result["state"]="model_qualified_research" if selected else "model_abstained"
+        result["validation"]=evidence
+    else:
+        result["validation"]={**validation.evidence(state.get("validation")),"model_state":"no_technical_setup"}
+    return result
