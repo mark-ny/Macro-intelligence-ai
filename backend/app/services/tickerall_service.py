@@ -24,7 +24,7 @@ def configured():
     s=get_settings()
     return s.tickerall_enabled and bool(s.tickerall_api_key) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}",s.tickerall_account_id))
 def symbols():
-    s=get_settings();vals=[x.strip() for x in (s.tickerall_gold_symbol,s.tickerall_nasdaq_symbol) if x.strip()]
+    s=get_settings();vals=[s.tickerall_gold_symbol.strip()] if s.tickerall_gold_symbol.strip() else []
     if any(len(x)>80 or not x.isprintable() for x in vals) or len(set(vals))!=len(vals):raise FeedError("InvalidSymbolMapping")
     return vals
 def dataset():return sha256(("tickerall:mt5:"+get_settings().tickerall_account_id).encode()).hexdigest()
@@ -155,7 +155,8 @@ async def scheduled():
     # separate bounded request, only every other hour, so no large job.
     slot=int(now().timestamp())//3600
     try:
-        if slot%2==0:return await recent(syms[(slot//2)%len(syms)],"M15")
-        pairs=[(a,f) for f in ORDER for a in syms];a,f=pairs[(slot//2)%len(pairs)]
+        if slot%4==0:return await recent(syms[0],"M15")
+        if slot%4 in (1,2):return await backfill(syms[0],"M15")
+        pairs=[(a,f) for f in ORDER for a in syms];a,f=pairs[(slot//4)%len(pairs)]
         return await backfill(a,f)
     except FeedError as exc:return {"state":"blocked","asset_errors":{"tickerall":str(exc)}}

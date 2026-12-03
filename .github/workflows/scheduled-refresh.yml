@@ -117,6 +117,7 @@ jobs:
             refresh "$module" || failed=1
           done
           refresh broker-data || failed=1
+          refresh broker-data/learning || failed=1
           exit "$failed"
       - name: Record refresh result
         if: always()

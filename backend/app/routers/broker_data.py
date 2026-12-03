@@ -49,3 +49,41 @@ async def quote_stream(request:Request):
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
     return await feed.scheduled()
+
+from pydantic import BaseModel,Field
+from app.services import gold_broker_learning as learning,gold_broker_radar as radar,gold_broker_paper as paper,gold_broker_runtime as runtime,gold_broker_account as broker_account
+
+@router.get("/admin/learning",dependencies=[Depends(verify_admin)])
+async def learning_status():
+    return await asyncio.to_thread(learning.report)
+
+@router.post("/learning/refresh",dependencies=[Depends(verify_refresh_token)])
+async def learning_refresh():
+    return await learning.refresh()
+
+@router.post("/admin/learning/refresh",dependencies=[Depends(verify_admin)])
+async def admin_learning_refresh():
+    return await learning.refresh()
+
+@router.get("/admin/radar",dependencies=[Depends(verify_admin)])
+async def radar_status():
+    return {"runtime":runtime.status(),"current":await asyncio.to_thread(radar.scan)}
+
+@router.get("/admin/paper",dependencies=[Depends(verify_admin)])
+async def paper_status():
+    return await asyncio.to_thread(paper.report)
+
+class PaperControl(BaseModel):
+    paused:bool
+    expected_revision:int=Field(ge=0)
+
+@router.post("/admin/paper/control",dependencies=[Depends(verify_admin)])
+async def paper_control(payload:PaperControl):
+    if not payload.paused and not runtime.enabled():raise HTTPException(409,"Enable live research first")
+    if not await asyncio.to_thread(paper.control,payload.paused,payload.expected_revision):raise HTTPException(409,"Paper state changed; reload")
+    return await asyncio.to_thread(paper.report)
+
+@router.get("/admin/account",dependencies=[Depends(verify_admin)])
+async def account_summary():
+    try:return await broker_account.summary()
+    except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
