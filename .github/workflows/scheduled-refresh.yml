@@ -121,6 +121,11 @@ jobs:
           done
           refresh broker-data || failed=1
           refresh broker-data/learning || failed=1
+          if refresh marginpad; then
+            refresh marginpad/learning || failed=1
+            refresh marginpad/validation || failed=1
+          else failed=1; fi
+          refresh marginpad/derivatives || failed=1
           exit "$failed"
       - name: Record refresh result
         if: always()
