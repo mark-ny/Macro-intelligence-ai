@@ -20,7 +20,7 @@ async def refresh_prices():
             end=feed.now()
             rows,report=await feed.request_window(symbol,frame,end-timedelta(hours=hours),end)
             await asyncio.to_thread(feed.store,symbol,frame,rows)
-            if report["truncated"]:raise feed.FeedError("PartialLiveHistory")
+            if report["truncated"] or report["coverage"]!="complete":raise feed.FeedError("PartialLiveHistory")
 async def notify(candidate=None,event=None):
     s=get_settings();on,token,chat=configuration()
     if not (s.tickerall_broker_alerts_enabled and on and valid_config(token,chat)):return
@@ -45,13 +45,18 @@ async def notify(candidate=None,event=None):
     if result not in ("sent","duplicate","previous_attempt"):raise feed.FeedError("BrokerTelegramDeliveryFailed")
 async def market_loop():
     global RADAR,DIAGNOSTIC
-    last_slot=None
+    last_slot=None;verified_slot=None
     while True:
         try:
             now=feed.now();slot=int(now.timestamp())//900
             if slot!=last_slot:
                 last_slot=slot
                 await refresh_prices()
+                verified_slot=slot
+            if verified_slot!=slot:
+                # Do not revive a setup from previously stored data after a
+                # failed live refresh; wait for the next bounded slot.
+                await asyncio.sleep(30);continue
             RADAR=await asyncio.to_thread(radar.scan)
             DIAGNOSTIC=None
         except asyncio.CancelledError:raise

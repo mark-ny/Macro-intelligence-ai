@@ -24,11 +24,13 @@ def symbol():
     return get_settings().tickerall_gold_symbol.strip()
 def scoped(table):
     return get_supabase().table(table)
-def read(frame,limit,after=None,ascending=False):
-    if not feed.configured() or not symbol():return []
+def read(frame,limit,after=None,ascending=False,instrument=None):
+    instrument=instrument or symbol()
+    if not feed.configured() or not instrument:return []
+    if instrument not in feed.symbols():raise ValueError("Unconfigured instrument")
     rows=[]
     for off in range(0,limit,500):
-        q=scoped("broker_candles").select("bar_start,open,high,low,close,spread").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("timeframe",frame)
+        q=scoped("broker_candles").select("bar_start,open,high,low,close,spread").eq("dataset",feed.dataset()).eq("symbol",instrument).eq("timeframe",frame)
         if after:q=q.gt("bar_start",after)
         batch=q.order("bar_start",desc=not ascending).range(off,min(off+499,limit-1)).execute().data
         rows.extend(batch)
@@ -185,13 +187,32 @@ def simulate(bars,events,rule,start,end):
         if entry is not None and exit_ is not None:pnl.append(side*(exit_/entry-1)*100-entrycost-cost(bars[last]))
         reasons[reason]=reasons.get(reason,0)+1;i=max(i+1,last+1)
     return {"trades":len(pnl),"net_sum_pct":round(sum(pnl),6),"mean_net_pct":round(mean(pnl),6) if pnl else None,"unresolved":unresolved,"loss_and_exit_reasons":reasons}
+def evolve_rules(bars,events,development_end):
+    """Bounded chronological stability selection; never select on holdout.
+    Three disjoint development folds, each with a 12-bar outcome embargo.
+    """
+    first=96;span=(development_end-first)//3
+    if span<50:return {"state":"insufficient_development","selected":None,"leaders":[]}
+    folds=[(first+i*span,first+(i+1)*span) for i in range(3)]
+    ranked=[]
+    for rule in GRID:
+        results=[simulate(bars,events,rule,a,b) for a,b in folds]
+        trades=sum(x["trades"] for x in results)
+        net=sum(x["net_sum_pct"] for x in results)
+        eligible=trades>=12 and all(x["trades"]>=3 and x["net_sum_pct"]>0 and not x["unresolved"] for x in results)
+        ranked.append({"rule":rule,"folds":results,"trades":trades,"net_sum_pct":round(net,6),"worst_fold_pct":min(x["net_sum_pct"] for x in results),"eligible":eligible})
+    ranked.sort(key=lambda x:(x["eligible"],x["worst_fold_pct"],x["net_sum_pct"]),reverse=True)
+    return {"state":"candidate_frozen_for_review" if ranked[0]["eligible"] else "no_stable_candidate","selected":ranked[0]["rule"] if ranked[0]["eligible"] else None,"leaders":ranked[:3],"folds":3,"automatic_promotion":False}
+
 def fit(frames):
     bars=frames["M15"];d=features(frames);split=int(len(bars)*.7)
     events=event_map(bars,d[3])
     ranked=[{"rule":r,"result":simulate(bars,events,r,96,split)} for r in GRID]
     ranked.sort(key=lambda r:(r["result"]["trades"]>=10 and not r["result"]["unresolved"],r["result"]["net_sum_pct"]),reverse=True)
     selected=next((r for r in ranked if r["result"]["trades"]>=10 and r["result"]["net_sum_pct"]>0 and not r["result"]["unresolved"]),None)
+    evolution=evolve_rules(bars,events,split)
     q=qfit(d,bars,split);metrics=evaluate(d,bars,q,split,len(bars))
+    metrics["strategy_evolution"]={**evolution,"holdout":simulate(bars,events,evolution["selected"],split,len(bars)) if evolution["selected"] else None}
     replay_q,replay_meta=replay_fit(d,bars,split)
     metrics["experience_replay"]=challenger_comparison(d,bars,replay_q,metrics,split,len(bars),replay_meta)
     metrics.update({"training_bars":split,"holdout_bars":len(bars)-split,"valid_feature_bars":sum(x is not None for x in d[2]),
@@ -200,6 +221,7 @@ def fit(frames):
     # Freeze exact context; only newer native frames may enter forward test.
     artifact={"q":qfit(d,bars,len(bars)).tolist(),"context":{"M15":bars[-480:],"H1":frames["H1"][-160:],"H4":frames["H4"][-80:]},"rule":selected["rule"] if selected else None,
       "trained_through":bars[-1]["datetime"],"training_hash":digest(frames)}
+    artifact["evolved_rule"]=evolution["selected"]
     frozen_q,frozen_meta=replay_fit(d,bars,len(bars))
     artifact["experience_replay"]={"q":frozen_q.tolist(),"training":frozen_meta}
     metrics["learning_audit"]={"training_hash":artifact["training_hash"],"trained_through":artifact["trained_through"],
@@ -208,11 +230,11 @@ def fit(frames):
         "replay_nonzero_weights":int(np.count_nonzero(frozen_q)),
         "replay_training_updates":frozen_meta["training_updates"],"trained_bars":len(bars)}
     return artifact,metrics
-def forward(artifact,frozen):
+def forward(artifact,frozen,instrument=None):
     # Fetch the earliest later observations; no moving-window selection.
     merged={}
     for frame,ctx in artifact["context"].items():
-        tail=read(frame,1200,ctx[-1]["datetime"],True) if ctx else []
+        tail=(read(frame,1200,ctx[-1]["datetime"],True,instrument=instrument) if instrument else read(frame,1200,ctx[-1]["datetime"],True)) if ctx else []
         merged[frame]=ctx+tail
     bars=merged["M15"];start=next((i for i,b in enumerate(bars) if feed.parse(b["datetime"])>feed.parse(frozen)),len(bars))
     if len(bars)-start<FUTURE:return None
@@ -223,6 +245,9 @@ def forward(artifact,frozen):
     rule=artifact["rule"];r.update({"status":"review_required" if r["valid_steps"]>=100 and r["exposed_steps"]>=30 and r["gap_exposure_steps"]==0 and (r["candidate_mean_pct"] or 0)>max(0,r["baseline_mean_pct"] or 0) and r["candidate_drawdown_pct"]<=r["baseline_drawdown_pct"] else "no_demonstrated_edge",
       "rule_result":simulate(merged["M15"],event_map(merged["M15"],d[3]),rule,start,end) if rule else None,
       "start":bars[start]["datetime"],"end":bars[end-1]["datetime"],"evaluation_hash":digest(merged["M15"][start:end])})
+    if artifact.get("evolved_rule"):
+        result=simulate(merged["M15"],event_map(merged["M15"],d[3]),artifact["evolved_rule"],start,end)
+        r["strategy_evolution"]={"rule":artifact["evolved_rule"],"forward":result,"state":"review_only" if result["trades"]>=10 and result["net_sum_pct"]>0 and not result["unresolved"] else "no_demonstrated_edge","automatic_promotion":False}
     challenger=artifact.get("experience_replay")
     if challenger:
         cq=np.asarray(challenger["q"],dtype=float)
