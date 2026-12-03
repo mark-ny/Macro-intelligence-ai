@@ -19,3 +19,48 @@ def test_peer_symbols_and_sanitized_provider_error():
     req=httpx.Request("GET","https://example.invalid/?apikey=secret")
     exc=httpx.HTTPStatusError("provider failure",request=req,response=httpx.Response(403,request=req))
     assert provider_error(exc)=="HTTPStatus403"
+
+def test_peer_transient_disconnect_retries_once(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone, timedelta
+    import httpx
+    import respx
+    from types import SimpleNamespace
+    from app.services import ict_workspace_service as svc
+    now=datetime(2026,12,3,tzinfo=timezone.utc)
+    monkeypatch.setattr(svc,"get_settings",lambda:SimpleNamespace(twelvedata_api_key="test"))
+    values=[{"datetime":(now-timedelta(days=i)).date().isoformat(),"open":"100","high":"101","low":"99","close":"100"} for i in range(1,22)]
+    with respx.mock as mock:
+        route=mock.get(svc.TIME_SERIES_URL).mock(side_effect=[httpx.RemoteProtocolError("disconnected"),httpx.Response(200,json={"values":values})])
+        bars=asyncio.run(svc.fetch_peer_bars("SPY",now))
+        assert len(bars)==21
+        assert route.call_count==2
+        assert route.calls.last.request.url.params["end_date"]=="2026-12-03"
+        assert route.calls.last.request.url.params["symbol"]=="SPY"
+
+def test_peer_retry_exhaustion_and_quota_are_not_hidden(monkeypatch):
+    import asyncio
+    from datetime import datetime,timezone
+    import httpx
+    import pytest
+    import respx
+    from types import SimpleNamespace
+    from app.services import ict_workspace_service as svc
+    now=datetime(2026,12,3,tzinfo=timezone.utc)
+    monkeypatch.setattr(svc,"get_settings",lambda:SimpleNamespace(twelvedata_api_key="test"))
+    with respx.mock as mock:
+        route=mock.get(svc.TIME_SERIES_URL).mock(side_effect=httpx.RemoteProtocolError("disconnected"))
+        with pytest.raises(httpx.RemoteProtocolError):
+            asyncio.run(svc.fetch_peer_bars("SPY",now))
+        assert route.call_count==2
+    with respx.mock as mock:
+        route=mock.get(svc.TIME_SERIES_URL).mock(return_value=httpx.Response(429))
+        with pytest.raises(httpx.HTTPStatusError):
+            asyncio.run(svc.fetch_peer_bars("SPY",now))
+        assert route.call_count==1
+    with respx.mock as mock:
+        route=mock.get(svc.TIME_SERIES_URL).mock(return_value=httpx.Response(200,json={"status":"error","code":429}))
+        with pytest.raises(svc.MarketFeedError) as exc:
+            asyncio.run(svc.fetch_peer_bars("SPY",now))
+        assert svc.provider_error(exc.value)=="ProviderRateLimited"
+        assert route.call_count==1
