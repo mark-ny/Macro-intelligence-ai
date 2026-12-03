@@ -25,6 +25,7 @@ def configured():
     return s.tickerall_enabled and bool(s.tickerall_api_key) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}",s.tickerall_account_id))
 def symbols():
     s=get_settings();vals=[s.tickerall_gold_symbol.strip()] if s.tickerall_gold_symbol.strip() else []
+    if s.tickerall_nasdaq_research_enabled and s.tickerall_nasdaq_symbol.strip():vals.append(s.tickerall_nasdaq_symbol.strip())
     if any(len(x)>80 or not x.isprintable() for x in vals) or len(set(vals))!=len(vals):raise FeedError("InvalidSymbolMapping")
     return vals
 def dataset():return sha256(("tickerall:mt5:"+get_settings().tickerall_account_id).encode()).hexdigest()
@@ -32,10 +33,19 @@ def path(suffix):return "/v1/accounts/"+get_settings().tickerall_account_id+"/"+
 async def get(path,params=None):
     if not configured():raise FeedError("ConfigurationRequired")
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(40,connect=8),follow_redirects=False) as client:
-            r=await client.get(BASE+path,params=params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
-        if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))
-        return r.json()
+        # One bounded retry on transient transport/5xx, never quota/auth errors.
+        # Fresh connection on retry; no alternative instrument substitution.
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=8),follow_redirects=False) as client:
+                    r=await client.get(BASE+path,params=params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
+                if r.status_code>=500 and attempt==0:
+                    await asyncio.sleep(1);continue
+                if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))
+                return r.json()
+            except httpx.TransportError:
+                if attempt:raise
+                await asyncio.sleep(1)
     except FeedError:raise
     except Exception as exc:raise FeedError(type(exc).__name__) from None
 async def account(require_hot=True):
@@ -218,7 +228,10 @@ async def scheduled():
     if not configured() or not get_settings().tickerall_history_enabled:return {"state":"disabled","asset_errors":{}}
     syms=symbols()
     if not syms:return {"state":"mapping_required","asset_errors":{}}
-    slot=int(now().timestamp())//3600;symbol=syms[0]
+    slot=int(now().timestamp())//3600
+    # Alternate whole slots if two instruments explicitly enabled. Preserve
+    # the eight-slot plan per instrument, never double the candle-window budget.
+    symbol=syms[slot%len(syms)];slot//=len(syms)
     try:
         counts=await asyncio.to_thread(learning_counts,symbol)
         states={j["timeframe"]:j["status"] for j in await asyncio.to_thread(jobs) if j["symbol"]==symbol}
