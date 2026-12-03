@@ -91,7 +91,7 @@ def advance(state,paused,quote,candidate,now):
     if candidate.get("specialist_version"):
         # Preserve the entry-time model context after sampled quote revalidation.
         from app.services.gold_specialists import context
-        before=context(candidate);after=context({**candidate,"net_rr":net_rr})
+        before=candidate.get("specialist_context");after=context({**candidate,"net_rr":net_rr})
         if not before or before!=after:return s,paused,None
     units=min(s["equity"]*RISK/risk,s["equity"]*MAX_NOTIONAL/entry)
     if not isfinite(units) or units<=0:return s,paused,None
@@ -106,7 +106,7 @@ def advance(state,paused,quote,candidate,now):
         if not stats:s["validation"]=validation.empty(policy_id)
         active["policy_id"]=policy_id
         if candidate.get("specialist_version"):
-            for field in ("specialist_version","specialist_score","specialist_votes"):active[field]=candidate[field]
+            for field in ("specialist_version","specialist_score","specialist_votes","specialist_context"):active[field]=candidate[field]
         if candidate.get("entry_regime"):active["entry_regime"]=candidate["entry_regime"]
         if candidate.get("feedback_evidence"):active["feedback_evidence"]=candidate["feedback_evidence"]
         active["accuracy_gate"]=validation.evidence(s["validation"])["alert_eligible"]
