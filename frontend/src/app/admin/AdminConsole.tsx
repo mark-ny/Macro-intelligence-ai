@@ -14,6 +14,13 @@ async function adminRequest(path:string,body?:object){
 }
 type TelegramStatus={enabled:boolean;token_configured:boolean;chat_configured:boolean;valid_configuration:boolean;recent:{asset:string;status:string;created_at:string;finished_at:string|null;error_code:string|null;payload:{direction?:string;entry?:number;stop?:number;targets?:{price:number;rr:number}[]}}[]};
 
+type NasdaqEvidence={policy:string;attempts:number;target_wins:number;unknown:number;distinct_days:number;target_rate:number|null;wilson_lower:number|null;known_net_r:number;recent_pass:boolean;eligible:boolean;pending:number;outbound_enabled:boolean;state:string};
+function NasdaqValidation(){
+ const [data,setData]=useState<NasdaqEvidence|null>(null),[error,setError]=useState("");
+ const load=()=>{setError("");adminRequest("/api/telegram/admin/nasdaq-validation").then(setData).catch(()=>setError("Evidence unavailable"))};
+ const pct=(v:number|null|undefined)=>v==null?"—":(100*v).toFixed(1)+"%";
+ return <section className="space-y-3 rounded border border-border bg-panel p-4"><h2 className="font-display text-lg">Nasdaq hourly signal validation</h2><p className="text-xs text-muted">QQQ proxy, exact hourly price-first research policy. One frozen non-overlapping attempt at a time. No broker fills or guaranteed accuracy.</p><button className="rounded border border-border px-3 py-2 text-xs" onClick={load}>Read prospective evidence</button>{data&&<div className="grid gap-2 text-sm sm:grid-cols-2"><p>Attempts: {data.attempts}/100 · {data.pending} pending</p><p>Distinct days: {data.distinct_days}/20</p><p>Target wins: {data.target_wins} · unknown: {data.unknown}</p><p>Observed target rate: {pct(data.target_rate)}</p><p>Wilson lower bound: {pct(data.wilson_lower)} (80% required)</p><p>Known modeled net R: {data.known_net_r.toFixed(2)}</p><p>Recent gate: {data.recent_pass?"passed":"not met"}</p><p>Outbound: {data.eligible&&data.outbound_enabled?"research gate met; live checks required":"withheld"}</p></div>}<p role="status" className="text-xs text-muted">{error}</p></section>
+}
 function TelegramControls(){
  const [state,setState]=useState<TelegramStatus|null>(null);
  const [busy,setBusy]=useState(false);
@@ -104,7 +111,7 @@ export function AdminConsole(){
  <p className="mt-2 text-xs text-muted">Configuration flags do not prove provider authentication. Set credentials in Render; never in this page.</p>
  <h3 className="mt-3 text-sm">Refresh reports</h3>{status.runs.map(r=><p key={r.run_id+r.attempt} className="text-sm">{r.reported_at}: {r.result} · run {r.run_id} / {r.attempt}</p>)}
  <h3 className="mt-3 text-sm">Data sources</h3>{status.data_status.sources.map(s=><p key={s.source} className="text-xs">{s.source}: {s.state} · {s.as_of??"Missing"}</p>)}</>}</section>
- <TelegramControls/>
+ <TelegramControls/><NasdaqValidation/>
  <LifecycleControls/>
  <ShadowControls/>
  <section className="rounded border border-border bg-panel p-4 space-y-3"><h2 className="font-display text-lg">Sourced economic expectations</h2><p className="text-xs text-muted">Release time is entered in your local timezone. Record the expectation before publication; actuals only after release.</p>
