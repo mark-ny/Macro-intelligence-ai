@@ -90,6 +90,7 @@ def portfolio_risk(state,paused,as_of):
     from app.services.gold_broker_paper import RISK,MAX_NOTIONAL,DAILY_LOSS,GAP
     equity=state["equity"];start=state["day_start_equity"];active=state.get("active")
     floor=start*(1-DAILY_LOSS)
+    budget_current=state.get("day")==as_of.date().isoformat()
     mark_fresh=False;mark_pnl=None
     if active:
         mark_fresh=0<=(as_of-feed.parse(active["last_observed_at"])).total_seconds()<=GAP
@@ -102,10 +103,10 @@ def portfolio_risk(state,paused,as_of):
         "entry_notional_usd":notional,"planned_risk_usd":planned,
         "entry_notional_pct":100*notional/equity if equity>0 else None,
         "planned_risk_pct":100*planned/equity if equity>0 else None,
-        "daily_loss_floor":floor,"remaining_marked_loss_budget":max(0,marked-floor) if marked is not None else None,
+        "budget_day":state.get("day"),"daily_loss_floor":floor if budget_current else None,"remaining_marked_loss_budget":max(0,marked-floor) if marked is not None and budget_current else None,
         "limits":{"risk_pct":RISK*100,"notional_pct":MAX_NOTIONAL*100,"daily_loss_pct":DAILY_LOSS*100},
         "coverage_unknown_count":state.get("unknown",0),
-        "state":"stale_mark" if active and not mark_fresh else "paused" if paused else "daily_guard" if marked is not None and marked<=floor else "observed",
+        "state":"stale_mark" if active and not mark_fresh else "paused" if paused else "budget_day_not_current" if not budget_current else "daily_guard" if marked is not None and marked<=floor else "observed",
         "methodology":"Virtual single-instrument exposure only. Planned risk is not maximum loss; stale marks and unknown coverage are not zero P&L."}
 
 def journal_summary(rows):
