@@ -204,8 +204,8 @@ def evolve_rules(bars,events,development_end):
     ranked.sort(key=lambda x:(x["eligible"],x["worst_fold_pct"],x["net_sum_pct"]),reverse=True)
     return {"state":"candidate_frozen_for_review" if ranked[0]["eligible"] else "no_stable_candidate","selected":ranked[0]["rule"] if ranked[0]["eligible"] else None,"leaders":ranked[:3],"folds":3,"automatic_promotion":False}
 
-def fit(frames):
-    bars=frames["M15"];d=features(frames);split=int(len(bars)*.7)
+def fit(frames,feature_fn=None):
+    bars=frames["M15"];d=(feature_fn or features)(frames);split=int(len(bars)*.7)
     events=event_map(bars,d[3])
     ranked=[{"rule":r,"result":simulate(bars,events,r,96,split)} for r in GRID]
     ranked.sort(key=lambda r:(r["result"]["trades"]>=10 and not r["result"]["unresolved"],r["result"]["net_sum_pct"]),reverse=True)
