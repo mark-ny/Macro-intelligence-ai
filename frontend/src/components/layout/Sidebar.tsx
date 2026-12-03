@@ -28,6 +28,7 @@ import { AccountStatus } from "@/components/layout/AccountStatus";
 const NAV_ITEMS = [
   { href: "/", label: "Institutional terminal", icon: LayoutDashboard },
   { href: "/broker-terminal", label: "MT5 broker terminal", icon: CandlestickChart },
+  { href: "/gold-lab", label: "Gold AI & demo lab", icon: BrainCircuit },
   { href: "/overview", label: "Macro overview", icon: Layers },
   { href: "/top-down", label: "Top-down analysis", icon: Telescope },
   { href: "/macro-analysis", label: "Macro Analysis", icon: Waves },
