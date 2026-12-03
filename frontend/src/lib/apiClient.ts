@@ -176,9 +176,10 @@ export interface InstitutionalTerminal {
  intraday_models?:{fresh:boolean;observed_at:string|null;coverage:number;models:string[];candidates:{model:string;direction:string;entry:number;stop:number;target:number;rr:number;reason:string}[];methodology:string};
  learning:{forward_cohorts:number;forward_steps:number;latest:LearningCohort|null};data_status:DataStatus;methodology:string;
 }
+export interface ProxySignalEvidence {attempts:number;filled_simulations:number;target_wins:number;unknown:number;distinct_days:number;observed_target_rate:number|null;wilson_lower:number|null;known_net_sum_pct:number;reasons:Record<string,number>;state:string;minimum_attempts:number;minimum_days:number;automatic_promotion:boolean}
 export interface IntradayLearning {
  asset:string;version:string;bars:number;minimum_bars:number;rules_tested:number;forward_required:number;automatic_promotion:boolean;methodology:string;
- history:{id:string;observation_date:string;frozen_at:string;historical:LearningMetrics & {valid_feature_bars:number;rules_tested:number;selected_rule:{rule:Record<string,string|number>;result:RuleResult}|null;rule_holdout:RuleResult|null;development_leaders:{rule:Record<string,string|number>;result:RuleResult}[]};forward:(LearningMetrics & {rule_result:RuleResult|null;exposed_steps:number})|null}[];
+ history:{id:string;observation_date:string;frozen_at:string;historical:LearningMetrics & {signal_evidence?:ProxySignalEvidence;valid_feature_bars:number;rules_tested:number;selected_rule:{rule:Record<string,string|number>;result:RuleResult}|null;rule_holdout:RuleResult|null;development_leaders:{rule:Record<string,string|number>;result:RuleResult}[]};forward:(LearningMetrics & {signal_evidence?:ProxySignalEvidence;rule_result:RuleResult|null;exposed_steps:number})|null}[];
 }
 export interface RuleResult {trades:number;mean_net_pct:number|null;net_sum_pct:number;reasons:Record<string,number>}
 export interface FastScanStatus {enabled:boolean;five_minute_enabled:boolean;claims_today:number;supplemental_limit:number;recent:{slot:string;asset:string;resolution:string;status:string;diagnostic:string|null}[];methodology:string}
