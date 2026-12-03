@@ -32,7 +32,7 @@ def candidate(frames,artifact,now):
     if not bars:return None
     last=parse(bars[-1]["datetime"])+timedelta(minutes=15)
     if not timedelta(0)<=now-last<=timedelta(minutes=30):return None
-    d=engine.features(frames);q=np.asarray(artifact["q"],dtype=float)
+    d=learning.features(frames);q=np.asarray(artifact["q"],dtype=float)
     if q.shape!=SHAPE or not np.isfinite(q).all():return None
     vote=action(q,d[2][-1],0,d[3][-1]);rule=artifact.get("rule")
     if not vote or not rule:return None
@@ -54,7 +54,7 @@ async def refresh():
             db=get_supabase();now=mp.now()
             pending=await asyncio.to_thread(lambda:attempts().eq("version",version).is_("evaluated_at","null").order("frozen_at").limit(1).execute().data)
             if pending:
-                row=pending[0];bars=await asyncio.to_thread(mp.rows,"M15",120,row["frozen_at"],True)
+                row=pending[0];bars=await asyncio.to_thread(mp.rows,"M15",120,(parse(row["frozen_at"])-timedelta(microseconds=1)).isoformat(),True)
                 result=outcome(row["artifact"]["signal"],row["frozen_at"],[{**b,"bar_start":b["datetime"]} for b in bars],now)
                 if result is None:return {"state":"pending","asset_errors":{}}
                 await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").update({"forward":result,"evaluated_at":now.isoformat()}).eq("dataset",mp.dataset()).eq("symbol",mp.symbol()).eq("version",version).eq("id",row["id"]).is_("evaluated_at","null").execute())
