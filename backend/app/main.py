@@ -12,6 +12,7 @@ from app.services.data_status_service import get_data_status
 from app.services import macro_indicators_service
 from app.deps import verify_refresh_token
 from app.scheduler import shutdown_scheduler, start_scheduler
+from app.services import tickerall_stream
 from app.routers import (
     ai_decision,
     intelligence,
@@ -31,6 +32,7 @@ from app.routers import (
     top_down,
     treasury,
     telegram,
+    broker_data,
 )
 
 settings = get_settings()
@@ -40,9 +42,11 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     if settings.enable_internal_scheduler:
         start_scheduler()
+    tickerall_stream.start()
     try:
         yield
     finally:
+        await tickerall_stream.stop()
         if settings.enable_internal_scheduler:
             shutdown_scheduler()
 
@@ -66,7 +70,7 @@ async def response_security(request: Request, call_next):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Frame-Options"]="DENY"
-    if request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin")):
+    if request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin","/api/broker-data")):
         response.headers["Cache-Control"]="no-store"
     return response
 
@@ -95,6 +99,7 @@ app.include_router(notifications.router, prefix="/api/notifications", tags=["Not
 app.include_router(performance.router, prefix="/api/performance", tags=["Performance"])
 app.include_router(settings_router.router, prefix="/api/settings", tags=["Settings"])
 app.include_router(top_down.router, prefix="/api/top-down", tags=["Top-Down Analysis"])
+app.include_router(broker_data.router, prefix="/api/broker-data", tags=["Private broker data"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram alerts"])
 app.include_router(chat.router, prefix="/api/chat", tags=["AI Assistant"])
 
