@@ -71,7 +71,8 @@ def calculate(frames,m5,quote,now):
     if not b or not fresh(b[-1],"M15",now,1200):return result
     _,_,states,gates=learning.features(frames)
     if not states or states[-1] is None:result["state"]="insufficient_aligned_timeframes";return result
-    side=gates[-1];result["bias"]="long" if side==1 else "short" if side==-1 else "neutral"
+    from app.services.gold_paper_feedback import regime
+    side=gates[-1];result["market_regime"]=regime(states[-1],side);result["bias"]="long" if side==1 else "short" if side==-1 else "neutral"
     result["candidates"]=patterns(b)
     if not side:result["state"]="timeframes_not_aligned";return result
     if not m5_confirm(m5,side,now,close_time(b[-1],"M15")):result["state"]="awaiting_m5_confirmation";return result
