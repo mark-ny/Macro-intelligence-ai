@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     telegram_reports_enabled: bool = False
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
+    marginpad_enabled: bool = False
+    marginpad_nasdaq_symbol: str = ""
+    marginpad_history_enabled: bool = True
+    marginpad_derivatives_enabled: bool = True
+    marginpad_requests_per_minute: int = 12
     tickerall_enabled: bool = False
     tickerall_api_key: str = ""
     tickerall_account_id: str = ""
