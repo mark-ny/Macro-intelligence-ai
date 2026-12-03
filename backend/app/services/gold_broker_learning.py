@@ -5,6 +5,7 @@ observation, not a reconstruction of executable bid/ask throughout the bar.
 import asyncio
 from datetime import timedelta
 from bisect import bisect_right
+from collections import deque
 from statistics import mean
 import numpy as np
 from app.config import get_settings
@@ -104,6 +105,57 @@ def evaluate(data,bars,q,start,end):
       "candidate_mean_pct":round(mean(returns),6) if returns else None,"baseline_mean_pct":round(mean(baseline),6) if baseline else None,
       "candidate_drawdown_pct":dd(returns),"baseline_drawdown_pct":dd(baseline),"loss_reasons":losses,
       "resampling":block_bootstrap(returns)}
+REPLAY_VERSION="native-q-experience-replay-v1"
+def replay_fit(data,bars,end):
+    """Separate research challenger: bounded historical transition memory.
+
+    Only the supplied prefix is used, including in the replay updates.
+    Oversample observed negative rewards for research, not causal diagnosis.
+    Gaps are charged at the next observed close, never an invented exit.
+    """
+    prices,stamps,states,gates=data;q=np.zeros(SHAPE);rng=np.random.default_rng(15182)
+    memory=deque(maxlen=512);adverse=deque(maxlen=256);gaps=0;updates=0
+    def learn(item):
+        nonlocal updates
+        idx,reward,next_state,next_pos,next_gate=item
+        future=0 if next_state is None else max(float(q[next_state+(next_pos+1,j+1)]) for j in allowed(next_gate))
+        q[idx]+=.08*(reward+.95*future-q[idx]);updates+=1
+    for _ in range(6):
+        pos=0
+        for i in range(end-1):
+            state=states[i]
+            gap=stamps[i+1]-stamps[i]!=timedelta(minutes=15)
+            terminal=i==end-2 or gap or states[i+1] is None
+            if state is None:
+                pos=0
+                continue
+            a=0 if terminal else int(rng.choice(allowed(gates[i]))) if rng.random()<.2 else action(q,state,pos,gates[i])
+            reward=float(pos*(prices[i+1]/prices[i]-1)*100-cost(bars[i+1])*abs(a-pos))
+            gaps+=int(gap and pos!=0)
+            item=(state+(pos+1,a+1),reward,None if terminal else states[i+1],a,gates[i+1])
+            memory.append(item)
+            if reward<0:adverse.append(item)
+            learn(item)
+            # Periodic tiny batches keep CPU/RAM bounded on free hosting.
+            if i%16==0 and len(memory)>=16:
+                sample=list(memory);bad=list(adverse)
+                for _ in range(4):learn(sample[int(rng.integers(len(sample)))])
+                for _ in range(min(2,len(bad))):learn(bad[int(rng.integers(len(bad)))])
+            pos=a
+    return q,{"version":REPLAY_VERSION,"memory_limit":512,"adverse_memory_limit":256,
+        "training_updates":updates,"negative_buffer_count":len(adverse),"training_gap_exposures":gaps,
+        "training_bars":end,"selection":"fixed_challenger_not_promoted"}
+
+def challenger_comparison(data,bars,q,incumbent,start,end,meta):
+    result=evaluate(data,bars,q,start,end)
+    # Equal sample and costs; neither holdout nor prospective result
+    # automatically changes the incumbent or a production trading policy.
+    eligible=(result["valid_steps"]>=100 and result["exposed_steps"]>=30 and result["gap_exposure_steps"]==0
+        and (result["candidate_mean_pct"] or 0)>max(0,incumbent["candidate_mean_pct"] or 0,result["baseline_mean_pct"] or 0)
+        and result["candidate_drawdown_pct"]<=incumbent["candidate_drawdown_pct"]
+        and result["candidate_drawdown_pct"]<=result["baseline_drawdown_pct"])
+    return {**result,"training":meta,"comparison":"review_only" if eligible else "no_demonstrated_improvement","automatic_promotion":False}
+
 def event_map(bars,gates):
     return {i:[p for p in patterns(bars[max(0,i-95):i+1]) if p["side"]==gates[i]] for i in range(23,len(bars)) if gates[i]}
 def simulate(bars,events,rule,start,end):
@@ -140,12 +192,16 @@ def fit(frames):
     ranked.sort(key=lambda r:(r["result"]["trades"]>=10 and not r["result"]["unresolved"],r["result"]["net_sum_pct"]),reverse=True)
     selected=next((r for r in ranked if r["result"]["trades"]>=10 and r["result"]["net_sum_pct"]>0 and not r["result"]["unresolved"]),None)
     q=qfit(d,bars,split);metrics=evaluate(d,bars,q,split,len(bars))
+    replay_q,replay_meta=replay_fit(d,bars,split)
+    metrics["experience_replay"]=challenger_comparison(d,bars,replay_q,metrics,split,len(bars),replay_meta)
     metrics.update({"training_bars":split,"holdout_bars":len(bars)-split,"valid_feature_bars":sum(x is not None for x in d[2]),
       "rules_tested":len(GRID),"development_leaders":ranked[:5],"selected_rule":selected,"rule_holdout":simulate(bars,events,selected["rule"],split,len(bars)) if selected else None,
       "status":"historical_diagnostic"})
     # Freeze exact context; only newer native frames may enter forward test.
     artifact={"q":qfit(d,bars,len(bars)).tolist(),"context":{"M15":bars[-480:],"H1":frames["H1"][-160:],"H4":frames["H4"][-80:]},"rule":selected["rule"] if selected else None,
       "trained_through":bars[-1]["datetime"],"training_hash":digest(frames)}
+    frozen_q,frozen_meta=replay_fit(d,bars,len(bars))
+    artifact["experience_replay"]={"q":frozen_q.tolist(),"training":frozen_meta}
     return artifact,metrics
 def forward(artifact,frozen):
     # Fetch the earliest later observations; no moving-window selection.
@@ -162,6 +218,11 @@ def forward(artifact,frozen):
     rule=artifact["rule"];r.update({"status":"review_required" if r["valid_steps"]>=100 and r["exposed_steps"]>=30 and r["gap_exposure_steps"]==0 and (r["candidate_mean_pct"] or 0)>max(0,r["baseline_mean_pct"] or 0) and r["candidate_drawdown_pct"]<=r["baseline_drawdown_pct"] else "no_demonstrated_edge",
       "rule_result":simulate(merged["M15"],event_map(merged["M15"],d[3]),rule,start,end) if rule else None,
       "start":bars[start]["datetime"],"end":bars[end-1]["datetime"],"evaluation_hash":digest(merged["M15"][start:end])})
+    challenger=artifact.get("experience_replay")
+    if challenger:
+        cq=np.asarray(challenger["q"],dtype=float)
+        if cq.shape!=SHAPE or not np.isfinite(cq).all() or challenger["training"].get("version")!=REPLAY_VERSION:raise ValueError("Invalid frozen replay challenger")
+        r["experience_replay"]=challenger_comparison(d,merged["M15"],cq,r,start,end,challenger["training"])
     return r
 def cohorts(fields="*"):
     return scoped("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",VERSION).order("observation_date",desc=True)

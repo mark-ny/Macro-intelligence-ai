@@ -19,3 +19,27 @@ def test_spread_and_gap():
     r=evaluate((np.array([100.,100.,90.,90.]),t,[state]*4,[1]*4),bars(4,15),q,0,4)
     assert r["gap_exposure_steps"]==1 and r["candidate_mean_pct"]<0
     assert len(GRID)==24
+
+def test_replay_challenger_prefix_determinism_and_bounds():
+    from app.services.gold_broker_learning import replay_fit
+    a={"M15":bars(200,15),"H1":bars(50,60),"H4":bars(13,240)}
+    b={**a,"M15":[dict(x) for x in a["M15"]]}
+    for x in b["M15"][160:]:
+        for k in ("open","high","low","close"):x[k]*=2
+    qa,meta=replay_fit(features(a),a["M15"],160)
+    qb,other=replay_fit(features(b),b["M15"],160)
+    assert np.array_equal(qa,qb) and meta==other
+    assert qa.shape==SHAPE and np.isfinite(qa).all()
+    assert meta["training_bars"]==160 and meta["memory_limit"]==512
+    assert 0<=meta["negative_buffer_count"]<=256
+    assert meta["training_updates"]>0
+
+def test_replay_challenger_never_auto_promotes():
+    from app.services.gold_broker_learning import challenger_comparison
+    a={"M15":bars(200,15),"H1":bars(50,60),"H4":bars(13,240)}
+    d=features(a)
+    q=np.zeros(SHAPE)
+    incumbent=evaluate(d,a["M15"],q,100,200)
+    r=challenger_comparison(d,a["M15"],q,incumbent,100,200,{})
+    assert r["automatic_promotion"] is False
+    assert r["comparison"]=="no_demonstrated_improvement"

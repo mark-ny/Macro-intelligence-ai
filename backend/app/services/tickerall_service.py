@@ -117,11 +117,14 @@ async def backfill(symbol,frame):
         end=parse(row["cursor_at"]);target=parse(row["target_start"]);days=WINDOW[frame]
         old=row.get("last_result") or {}
         if old.get("truncated") and old.get("stop_reason")=="deadline":days=max(1/24,min(days,float(old.get("window_days",days))/2))
+        elif old.get("coverage")=="complete" and old.get("window_days"):
+            days=min(days,max(1/24,float(old["window_days"])*1.5))
         start=max(target,end-timedelta(days=days))
         try:
             bars,report=await request_window(symbol,frame,start,end);report["window_days"]=days
             await asyncio.to_thread(store,symbol,frame,bars)
-            if report["truncated"]:status="floor" if report["stop_reason"]=="floor" else "partial";cursor=end
+            if report["coverage"]=="floor" or report["stop_reason"]=="floor":status="floor";cursor=end
+            elif report["truncated"]:status="partial";cursor=end
             elif report["coverage"]=="complete":status="complete" if start<=target else "pending";cursor=start
             else:status="partial";cursor=end
             await asyncio.to_thread(finish,row,{"status":status,"cursor_at":iso(cursor),"last_result":report})
@@ -147,16 +150,81 @@ def jobs():
     if not configured():return []
     rows=get_supabase().table("broker_history_jobs").select("symbol,timeframe,status,target_start,cursor_at,anchor_at,last_result,updated_at").eq("dataset",dataset()).limit(18).execute().data
     return [r for r in rows if r["symbol"] in symbols()]
+LEARNING_FRAMES=("M15","H1","H4")
+LEARNING_TARGETS={"M15":1200,"H1":300,"H4":75}
+# Reserve recent higher-frame refreshes as well as backfill; otherwise the
+# rotating collector can spend days on irrelevant frames while H4 is empty.
+def scheduled_plan(slot,counts,states):
+    phase=slot%8
+    if phase in (0,2,4):
+        return "recent",LEARNING_FRAMES[phase//2]
+    if phase==6:
+        return "repair","M15"
+    if phase==7:
+        others=[f for f in ORDER if f not in LEARNING_FRAMES]
+        return "backfill",others[(slot//8)%len(others)]
+    eligible=[f for f in LEARNING_FRAMES if states.get(f) not in ("complete","floor")]
+    if eligible:
+        if any(counts.get(f,0)<LEARNING_TARGETS[f] for f in eligible):
+            return "backfill",min(eligible,key=lambda f:counts.get(f,0)/LEARNING_TARGETS[f])
+        return "backfill",eligible[(slot//8+phase//2)%len(eligible)]
+    return "backfill",ORDER[(slot//8+phase)%len(ORDER)]
+
+def learning_counts(symbol):
+    # Recent rolling data, not lifetime counts, aligned to the learning horizon.
+    db=get_supabase();cutoff=iso(now()-timedelta(days=45))
+    return {f:filt(db.table("broker_candles").select("bar_start",count="exact"),symbol,f)
+        .gte("bar_start",cutoff).limit(1).execute().count or 0 for f in LEARNING_FRAMES}
+
+def gap_candidates(bars,frame,as_of):
+    """Short intra-week UTC gaps only; not a broker session calendar.
+    Skip weekends, overnight periods, long gaps and incomplete edge bars.
+    Exact broker observations alone may repair a gap.
+    """
+    if frame not in LEARNING_FRAMES:raise FeedError("InvalidRepairTimeframe")
+    delta=timedelta(seconds=FRAMES[frame]);out=[]
+    stamps=[parse(b["datetime"]) for b in bars]
+    for a,b in zip(stamps,stamps[1:]):
+        diff=b-a
+        if not delta<diff<=delta*5 or diff%delta or b+delta>as_of:continue
+        if a.date()!=b.date() or a.weekday()>=5 or not (2<=a.hour<=b.hour<20):continue
+        out.append((a+delta,b-delta))
+    return out
+
+async def repair_recent_gap(symbol,frame,slot=None):
+    if frame not in LEARNING_FRAMES:raise FeedError("InvalidRepairTimeframe")
+    async with LOCK:
+        await verify_symbol(symbol)
+        h=await asyncio.to_thread(history,symbol,frame)
+        gaps=gap_candidates(h["bars"],frame,now())
+        if not gaps:return {"state":"no_short_gap","asset_errors":{}}
+        # Rotate across candidates, rather than retry a normal closure first
+        # on every scheduled invocation. No extra candle call per invocation.
+        index=(int(now().timestamp())//28800 if slot is None else slot)%len(gaps)
+        start,end=gaps[index]
+        # Include known boundaries for overlap, but count only target opens.
+        delta=timedelta(seconds=FRAMES[frame])
+        rows,report=await request_window(symbol,frame,start-delta,end+delta)
+        stamps={parse(r["bar_start"]) for r in rows}
+        if any((t-start)%delta for t in stamps):raise FeedError("MisalignedRepairCandle")
+        await asyncio.to_thread(store,symbol,frame,rows)
+        expected=int((end-start)/delta)+1
+        recovered=sum(start+i*delta in stamps for i in range(expected))
+        return {**report,"state":"recovered" if recovered==expected else "unresolved",
+            "expected_intervals":expected,"recovered_intervals":recovered,
+            "gap_start":iso(start),"gap_end":iso(end),"session_calendar_verified":False,"asset_errors":{}}
+
 async def scheduled():
     if not configured() or not get_settings().tickerall_history_enabled:return {"state":"disabled","asset_errors":{}}
     syms=symbols()
     if not syms:return {"state":"mapping_required","asset_errors":{}}
-    # One rotating bounded backfill per invocation. Recent catch-up is a
-    # separate bounded request, only every other hour, so no large job.
-    slot=int(now().timestamp())//3600
+    slot=int(now().timestamp())//3600;symbol=syms[0]
     try:
-        if slot%4==0:return await recent(syms[0],"M15")
-        if slot%4 in (1,2):return await backfill(syms[0],"M15")
-        pairs=[(a,f) for f in ORDER for a in syms];a,f=pairs[(slot//4)%len(pairs)]
-        return await backfill(a,f)
+        counts=await asyncio.to_thread(learning_counts,symbol)
+        states={j["timeframe"]:j["status"] for j in await asyncio.to_thread(jobs) if j["symbol"]==symbol}
+        operation,frame=scheduled_plan(slot,counts,states)
+        if operation=="recent":result=await recent(symbol,frame)
+        elif operation=="repair":result=await repair_recent_gap(symbol,frame,slot//8)
+        else:result=await backfill(symbol,frame)
+        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts}
     except FeedError as exc:return {"state":"blocked","asset_errors":{"tickerall":str(exc)}}
