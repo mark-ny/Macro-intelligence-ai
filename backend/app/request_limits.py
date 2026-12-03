@@ -3,6 +3,7 @@
 Only small JSON mutations are accepted by this API; no uploads. Reject
 oversize before Pydantic parsing, with bounded memory per accepted request.
 """
+import asyncio
 from starlette.responses import JSONResponse
 
 MAX_BODY=262144
@@ -26,14 +27,18 @@ class BoundedRequestBody:
             if declared>cap:
                 await reject(413,"Payload too large");return
         body=bytearray()
-        while True:
-            message=await receive()
-            if message["type"]=="http.disconnect":return
-            chunk=message.get("body",b"")
-            if len(body)+len(chunk)>cap:
-                await reject(413,"Payload too large");return
-            body.extend(chunk)
-            if not message.get("more_body",False):break
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    message=await receive()
+                    if message["type"]=="http.disconnect":return
+                    chunk=message.get("body",b"")
+                    if len(body)+len(chunk)>cap:
+                        await reject(413,"Payload too large");return
+                    body.extend(chunk)
+                    if not message.get("more_body",False):break
+        except TimeoutError:
+            await reject(408,"Request body timeout");return
         first=True
         async def bounded_receive():
             nonlocal first
