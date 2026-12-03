@@ -87,18 +87,26 @@ def advance(state,paused,quote,candidate,now):
     if (side==1 and not stop<bid<=ask<target) or (side==-1 and not target<bid<=ask<stop):return s,paused,None
     risk=abs(entry-stop)+FEE*(entry+stop);reward=side*(target-entry)-FEE*(entry+target)
     if risk<=0 or reward/risk<1.5 or ask-bid>min(abs(entry-stop)*.15,entry*.001):return s,paused,None
+    net_rr=reward/risk
+    if candidate.get("specialist_version"):
+        # Preserve the entry-time model context after sampled quote revalidation.
+        from app.services.gold_specialists import context
+        before=candidate.get("specialist_context");after=context({**candidate,"net_rr":net_rr})
+        if not before or before!=after:return s,paused,None
     units=min(s["equity"]*RISK/risk,s["equity"]*MAX_NOTIONAL/entry)
     if not isfinite(units) or units<=0:return s,paused,None
     t=feed.parse(quote["timestamp"]).isoformat()
     active={"id":sid,"model":candidate["model"],"side":side,"entry":entry,"stop":stop,"target":target,"units":units,"risk_usd":risk*units,
        "opened_at":t,"last_observed_at":t,"mark_price":bid if side==1 else ask,"unrealized_pnl":-(ask-bid)*units-FEE*(bid+ask)*units,
-       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"]}
+       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"],"net_rr":net_rr}
     policy_id=candidate.get("policy_id")
     if policy_id:
         stats=s.get("validation")
         if policy_id in s.get("retired_validation_policies",[]) or (stats and stats["policy_id"]!=policy_id):return s,paused,None
         if not stats:s["validation"]=validation.empty(policy_id)
         active["policy_id"]=policy_id
+        if candidate.get("specialist_version"):
+            for field in ("specialist_version","specialist_score","specialist_votes","specialist_context"):active[field]=candidate[field]
         if candidate.get("entry_regime"):active["entry_regime"]=candidate["entry_regime"]
         if candidate.get("feedback_evidence"):active["feedback_evidence"]=candidate["feedback_evidence"]
         active["accuracy_gate"]=validation.evidence(s["validation"])["alert_eligible"]

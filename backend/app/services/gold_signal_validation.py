@@ -6,7 +6,7 @@ Existing paper records without policy IDs are excluded, not relabeled.
 """
 from math import sqrt,isfinite
 import numpy as np
-from app.services import gold_broker_learning as learning,gold_paper_feedback as feedback
+from app.services import gold_broker_learning as learning,gold_paper_feedback as feedback,gold_specialists as specialists
 from app.services.intraday_learning_service import SHAPE,action
 
 TARGET=.80
@@ -35,6 +35,14 @@ def record(stats,kind,event):
     day=event["closed_at"][:10]
     if day not in out["days"] and len(out["days"])<366:out["days"].append(day)
     out["recent"]=[*stats.get("recent",[]),{"win":int(win),"unknown":int(not known),"net_r":pnl/risk if known else 0.0,"closed_at":event["closed_at"]}][-30:]
+    score=event.get("specialist_score")
+    if isinstance(score,(int,float)) and not isinstance(score,bool) and isfinite(score) and 0<=score<=1:
+        cal=dict(stats.get("calibration",{}))
+        cal["n"]=cal.get("n",0)+1;cal["brier_sum"]=cal.get("brier_sum",0.)+(score-int(win))**2
+        bins={k:dict(v) for k,v in cal.get("bins",{}).items()}
+        b=bins.setdefault(str(min(9,int(score*10))),{"n":0,"predicted_sum":0.,"wins":0})
+        b["n"]+=1;b["predicted_sum"]+=score;b["wins"]+=int(win)
+        cal["bins"]=bins;out["calibration"]=cal
     return out
 
 def evidence(stats):
@@ -49,12 +57,17 @@ def evidence(stats):
     recent=stats.get("recent",[]) if stats else []
     rn=len(recent);rw=sum(x["win"] for x in recent);ru=sum(x["unknown"] for x in recent);rr=sum(x["net_r"] for x in recent)
     drift_ok=rn>=30 and rw/rn>=TARGET and ru/rn<=MAX_UNKNOWN and rr>0
-    passed=bool(drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
+    cal=stats.get("calibration",{}) if stats else {}
+    cn=cal.get("n",0)
+    calibration={"samples":cn,"brier":cal.get("brier_sum",0)/cn if cn else None,"bins":[{"bin":int(k),"n":b["n"],"mean_score":b["predicted_sum"]/b["n"],"observed":b["wins"]/b["n"]} for k,b in sorted(cal.get("bins",{}).items())]}
+    specialist_policy=bool(stats and stats["policy_id"].endswith("-specialist-v1"))
+    calibration_ok=not specialist_policy or (cn>=MIN_OUTCOMES and calibration["brier"]<.25)
+    passed=bool(calibration_ok and drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
     return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
         "observed_win_rate":p,"wilson_lower":max(0,lower) if lower is not None else None,"mean_net_r":mean_r,
         "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
         "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
-        "alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {},
+        "calibration":calibration,"alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {},
         "recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
         "drift_state":"stable" if drift_ok else "collecting_recent_evidence" if rn<30 else "recent_performance_below_gate"}
 
@@ -62,11 +75,14 @@ def policies(row):
     if not row or not row.get("forward"):return []
     artifact=row["artifact"];forward=row["forward"];out=[]
     replay=artifact.get("experience_replay")
+    expert=artifact.get("specialists",{})
     if replay and (forward.get("experience_replay") or {}).get("comparison")=="review_only":
+        if expert.get("state")=="screened":out.append((row["id"]+":replay-specialist-v1",replay["q"],None,expert))
         if artifact.get("paper_feedback",{}).get("state")=="trained":
             out.append((row["id"]+":replay-feedback-v1",replay["q"],artifact["paper_feedback"]))
         out.append((row["id"]+":replay",replay["q"],None))
     if forward.get("status")=="review_required":
+        if expert.get("state")=="screened":out.append((row["id"]+":incumbent-specialist-v1",artifact["q"],None,expert))
         if artifact.get("paper_feedback",{}).get("state")=="trained":
             out.append((row["id"]+":incumbent-feedback-v1",artifact["q"],artifact["paper_feedback"]))
         out.append((row["id"]+":incumbent",artifact["q"],None))
@@ -82,10 +98,11 @@ def selected_policy(state):
     else:
         rows=query.limit(8).execute().data
     for row in rows:
-        for policy_id,raw,feedback_artifact in policies(row):
+        for item in policies(row):
+            policy_id,raw,feedback_artifact=item[:3]
             if policy_id in retired or (pinned and pinned!=policy_id):continue
             q=np.asarray(raw,dtype=float)
-            if q.shape==SHAPE and np.isfinite(q).all():return policy_id,q,feedback_artifact
+            if q.shape==SHAPE and np.isfinite(q).all():return (policy_id,q,feedback_artifact,*item[3:])
     return None
 
 def qualify_model(candidates,features,state,policy):
@@ -102,4 +119,6 @@ def qualify_model(candidates,features,state,policy):
     selected=[{**p,"policy_id":policy_id,"model_vote":vote,"accuracy_gate":eligible} for p in candidates if vote and p["side"]==vote]
     market_regime=feedback.regime(states[-1],gates[-1])
     selected=feedback.rank(selected,market_regime,feedback_artifact)
-    return selected,{**result,"market_regime":market_regime,"feedback_examples":feedback_artifact.get("examples",0) if feedback_artifact else 0,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}
+    expert=policy[3] if len(policy)>3 else None
+    if expert:selected=specialists.rank(selected,expert)
+    return selected,{**result,"specialist_model":expert.get("version") if expert else None,"market_regime":market_regime,"feedback_examples":feedback_artifact.get("examples",0) if feedback_artifact else 0,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}

@@ -260,6 +260,11 @@ async def refresh():
             artifact["paper_feedback"]=learned
             historical["paper_feedback"]={k:v for k,v in learned.items() if k!="buckets"}
             historical["paper_feedback"]["context_count"]=len(learned["buckets"])
+            from app.services import gold_specialists as specialists
+            examples=await asyncio.to_thread(lambda:scoped("broker_paper_journal").select("event_id,event_at,kind,payload").eq("dataset",feed.dataset()).eq("symbol",symbol()).in_("kind",["closed","coverage_unknown"]).lte("event_at",feed.iso(cutoff)).order("event_at",desc=True).limit(500).execute().data)
+            expert=await asyncio.to_thread(specialists.fit,examples,cutoff)
+            artifact["specialists"]=expert
+            historical["specialists"]={k:v for k,v in expert.items() if k!="tables"}
             row={"dataset":feed.dataset(),"symbol":symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":historical}
             await asyncio.to_thread(lambda:scoped("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             return {"state":"frozen","asset_errors":{}}
