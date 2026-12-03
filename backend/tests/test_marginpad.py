@@ -110,3 +110,12 @@ def test_readiness_routes_require_authorization():
     for path,method in [("/api/marginpad/admin/connection",c.get),("/api/marginpad/readiness/refresh",c.post)]:
         r=method(path)
         assert r.status_code==401 and r.headers["cache-control"]=="no-store"
+
+
+@pytest.mark.asyncio
+async def test_market_closed_is_not_a_live_quote(monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(mp,"get_settings",lambda:SimpleNamespace(marginpad_enabled=True,marginpad_nasdaq_symbol="NAS100"))
+    monkeypatch.setattr(mp,"get",AsyncMock(side_effect=mp.MarginError("MarketClosed")))
+    result=await mp.quote()
+    assert result=={"state":"market_closed","price":None,"diagnostic":"MarketClosed","executable":False}
