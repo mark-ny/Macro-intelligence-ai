@@ -58,16 +58,36 @@ async def refresh_portfolio():
     clear_cache()
     return {"positions_created":opened,"positions_closed":closed,"asset_errors":errors}
 
+def summarize_portfolio(rows):
+    recent=[];realized=0.;closed=0;exposure=0.;groups={}
+    for r in rows:
+        if len(recent)<30:recent.append(r)
+        if r["status"]=="closed":
+            realized+=float(r["net_pnl_usd"]);closed+=1
+            continue
+        amount=float(r["notional_usd"])
+        exposure+=amount
+        group=groups.setdefault(r["asset"],{"asset":r["asset"],"open_notional":0.,"pending_notional":0.,"long_notional":0.,"short_notional":0.})
+        group["open_notional" if r["status"]=="open" else "pending_notional"]+=amount
+        if r["direction"] in ("long","short"):group[r["direction"]+"_notional"]+=amount
+    equity=STARTING_CASH+realized
+    return {"starting_cash":STARTING_CASH,"realized_pnl":round(realized,2),"realized_equity":round(equity,2),"reserved_notional":exposure,"positions":recent,
+        "closed_count":closed,"exposure":{"by_asset":list(groups.values()),"reserved_pct_realized_equity":100*exposure/equity if equity>0 else None,
+            "unreserved_realized_equity":equity-exposure,"methodology":"Reserved entry notional only, including pending simulations. No broker margin, current mark or maximum-loss estimate."},
+        "methodology":"Shared simulated portfolio; new entries follow the versioned price-first policy, existing positions finish their original horizon. Fixed $500 notional per asset, one active position per asset, next completed close, five-session exit, 10 bps round-trip cost. No live execution, leverage, intraday stop fills or unrealized mark-to-market."}
+
 @ttl_cache(seconds=120)
 async def get_portfolio():
-    db=get_supabase();rows=[];offset=0
-    query=db.table("paper_positions").select("*").order("generated_at",desc=True).order("id")
-    while True:
-        batch=query.range(offset,offset+499).execute().data
-        rows.extend(batch)
-        if len(batch)<500:break
-        offset+=500
-    realized=sum(float(r["net_pnl_usd"]) for r in rows if r["status"]=="closed")
-    exposure=sum(float(r["notional_usd"]) for r in rows if r["status"]!="closed")
-    return {"starting_cash":STARTING_CASH,"realized_pnl":round(realized,2),"realized_equity":round(STARTING_CASH+realized,2),"reserved_notional":exposure,"positions":rows[:30],
-        "closed_count":sum(r["status"]=="closed" for r in rows),"methodology":"Shared simulated portfolio; new entries follow the versioned price-first policy, existing positions finish their original horizon. Fixed $500 notional per asset, one active position per asset, next completed close, five-session exit, 10 bps round-trip cost. No live execution, leverage, intraday stop fills or unrealized mark-to-market."}
+    import asyncio
+    def fetch():
+        db=get_supabase()
+        def pages():
+            offset=0
+            query=db.table("paper_positions").select("*").order("generated_at",desc=True).order("id")
+            while True:
+                batch=query.range(offset,offset+499).execute().data
+                yield from batch
+                if len(batch)<500:break
+                offset+=500
+        return summarize_portfolio(pages())
+    return await asyncio.to_thread(fetch)
