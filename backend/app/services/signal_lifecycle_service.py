@@ -4,6 +4,8 @@ Track only intervals strictly after confirmed Telegram delivery. Ambiguous
 entry/exit ordering and missing intervals are not silently resolved as wins.
 Persist event state before attempting delivery; reuse unique delivery claims.
 """
+import asyncio
+import httpx
 from copy import deepcopy
 from datetime import datetime,timezone,timedelta
 from hashlib import sha256
@@ -14,6 +16,21 @@ from app.services.telegram_alert_service import configuration,valid_config,deliv
 
 TERMINAL={"completed","invalidated","expired","coverage_unknown"}
 MAX_TRACK=timedelta(hours=24)
+
+async def read_rows(query_factory):
+    """Retry only idempotent database reads after a transient transport failure.
+
+    Never retry mutations or Telegram sends: their outcome may be unknown.
+    Rebuild the query for each attempt; HTTPX discards the failed connection.
+    """
+    for attempt in range(2):
+        try:
+            return query_factory().execute().data
+        except httpx.TransportError:
+            if attempt:
+                raise
+            await asyncio.sleep(1)
+
 
 def destination_hash(token,chat):
     return sha256((token+"\x00"+chat).encode()).hexdigest()
@@ -88,7 +105,7 @@ def event_message(signal,event):
 
 async def register_signal(key,signal,token,chat):
     db=get_supabase()
-    records=db.table("telegram_alert_deliveries").select("finished_at,status,payload").eq("alert_key",key).limit(1).execute().data
+    records=await read_rows(lambda: db.table("telegram_alert_deliveries").select("finished_at,status,payload").eq("alert_key",key).limit(1))
     if not records or records[0]["status"]!="sent" or not records[0]["finished_at"]:return
     d=destination_hash(token,chat)
     if records[0]["payload"].get("destination_hash")!=d:return
@@ -102,17 +119,24 @@ async def refresh_lifecycles():
     if not valid_config(token,chat):return {"state":"configuration_required","asset_errors":{"telegram":"InvalidConfiguration"}}
     db=get_supabase();now=datetime.now(timezone.utc);fingerprint=destination_hash(token,chat);errors={};sent=0;updated=0
     # Recover registration if a process stopped after the original send.
-    originals=db.table("telegram_alert_deliveries").select("alert_key,payload").eq("status","sent").like("alert_key","setup:v1:%").gte("created_at",(now-timedelta(days=2)).isoformat()).limit(20).execute().data
+    try:
+        originals=await read_rows(lambda: db.table("telegram_alert_deliveries").select("alert_key,payload").eq("status","sent").like("alert_key","setup:v1:%").gte("created_at",(now-timedelta(days=2)).isoformat()).limit(20))
+    except httpx.TransportError as exc:
+        return {"state":"degraded","updated":0,"sent":0,"asset_errors":{"telegram_lifecycle":type(exc).__name__}}
     for r in originals:
         if r["payload"].get("destination_hash")==fingerprint:
             try:await register_signal(r["alert_key"],{k:v for k,v in r["payload"].items() if k!="destination_hash"},token,chat)
             except Exception as exc:errors[r["payload"]["asset"]]=type(exc).__name__
-    rows=db.table("signal_lifecycles").select("*").eq("destination_hash",fingerprint).gte("created_at",(now-timedelta(days=3)).isoformat()).order("created_at").limit(40).execute().data
+    try:
+        rows=await read_rows(lambda: db.table("signal_lifecycles").select("*").eq("destination_hash",fingerprint).gte("created_at",(now-timedelta(days=3)).isoformat()).order("created_at").limit(40))
+    except httpx.TransportError as exc:
+        errors["telegram_lifecycle"]=type(exc).__name__
+        return {"state":"degraded","updated":updated,"sent":sent,"asset_errors":errors}
     for r in rows:
         try:
             st=r["state"];status=r["status"]
             if status not in TERMINAL:
-                bars=db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",r["asset"]).gte("bar_start",st["cursor"]).order("bar_start").limit(200).execute().data
+                bars=await read_rows(lambda: db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",r["asset"]).gte("bar_start",st["cursor"]).order("bar_start").limit(200))
                 status,new=advance(st,bars,now)
                 if new!=st or status!=r["status"]:
                     saved=db.table("signal_lifecycles").update({"state":new,"status":status,"revision":r["revision"]+1,"updated_at":now.isoformat()}).eq("signal_key",r["signal_key"]).eq("revision",r["revision"]).execute()
@@ -132,5 +156,5 @@ async def refresh_lifecycles():
 async def get_lifecycles():
     enabled,token,chat=configuration()
     if not valid_config(token,chat):return {"configured":False,"enabled":enabled,"signals":[]}
-    rows=get_supabase().table("signal_lifecycles").select("signal_key,asset,status,state,created_at,updated_at").eq("destination_hash",destination_hash(token,chat)).order("created_at",desc=True).limit(40).execute().data
+    rows=await read_rows(lambda: get_supabase().table("signal_lifecycles").select("signal_key,asset,status,state,created_at,updated_at").eq("destination_hash",destination_hash(token,chat)).order("created_at",desc=True).limit(40))
     return {"configured":True,"enabled":enabled,"signals":rows}
