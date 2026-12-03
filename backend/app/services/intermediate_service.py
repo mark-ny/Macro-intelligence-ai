@@ -19,6 +19,7 @@ Three sub-analyses:
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
+import asyncio
 import httpx
 
 from app.cache import clear_cache, ttl_cache
@@ -70,7 +71,7 @@ def _bias_from_bars(bars: list[dict]) -> tuple[str, str]:
 async def refresh_topdown_bias() -> dict:
     supabase = get_supabase()
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    rows_written = 0
+    rows = []
 
     for asset in ASSET_SYMBOLS:
         daily_bars = await get_stored_bars(asset)
@@ -80,13 +81,10 @@ async def refresh_topdown_bias() -> dict:
         for timeframe in TOP_DOWN_TIMEFRAMES:
             tf_bars = resample_bars(daily_bars, timeframe)
             bias, notes = _bias_from_bars(tf_bars)
-            supabase.table("topdown_bias").upsert(
-                {"asset": asset, "timeframe": timeframe, "bias": bias, "as_of": today, "notes": notes},
-                on_conflict="asset,timeframe,as_of",
-            ).execute()
-            rows_written += 1
-
-    return {"rows_written": rows_written}
+            rows.append({"asset": asset, "timeframe": timeframe, "bias": bias, "as_of": today, "notes": notes})
+    if rows:
+        await asyncio.to_thread(lambda:supabase.table("topdown_bias").upsert(rows,on_conflict="asset,timeframe,as_of").execute())
+    return {"rows_written": len(rows)}
 
 
 # ---------------------------------------------------------------------------

@@ -40,7 +40,10 @@ async def refresh():return await mp.scheduled()
 async def scheduled_learning():return await learning.refresh()
 @router.post("/derivatives/refresh",dependencies=[Depends(verify_refresh_token)])
 async def scheduled_derivatives():
-    if not mp.enabled() or mp.now().hour!=16:return {"state":"outside_daily_context_slot","asset_errors":{}}
+    if not mp.enabled():return {"state":"disabled","asset_errors":{}}
+    if mp.now().hour!=16:
+        existing=await asyncio.to_thread(derivatives.report)
+        if existing["state"]!="collecting":return {"state":"outside_daily_context_slot","asset_errors":{}}
     collected=await derivatives.collect()
     trained=await context.refresh()
     return {"collection":collected,"context_learning":trained,"asset_errors":{}}
@@ -54,3 +57,20 @@ async def comparison_status():
 
 @router.get("/admin/quote",dependencies=[Depends(verify_admin)])
 async def quote():return await mp.quote()
+
+
+@router.get("/admin/connection",dependencies=[Depends(verify_admin)])
+async def connection():
+    return await mp.connection_check()
+
+@router.post("/readiness/refresh",dependencies=[Depends(verify_refresh_token)])
+async def readiness():
+    """Production verification only, no trading and no secret values."""
+    connection=await mp.connection_check()
+    if not connection["enabled"]:return {"state":"disabled","connection":connection,"asset_errors":{}}
+    stored=await asyncio.to_thread(mp.status)
+    model=await asyncio.to_thread(learning.report)
+    latest=model.get("history",[])
+    audit=(latest[0].get("historical") or {}).get("learning_audit",{}) if latest else {}
+    return {"state":"checked","connection":connection,"coverage":stored.get("counts",{}),
+        "learning":{"cohorts":len(latest),"audit":audit},"asset_errors":{}}

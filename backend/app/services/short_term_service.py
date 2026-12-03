@@ -20,6 +20,7 @@ Three sub-analyses:
                               definition traders use for "IPDA ranges."
 """
 from collections import defaultdict
+import asyncio
 from datetime import datetime, timezone
 
 import numpy as np
@@ -66,7 +67,7 @@ async def compute_correlations(window_days: int = CORRELATION_WINDOW_DAYS) -> di
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     returns_by_series = {name: await _series_returns(supabase, name) for name in CORRELATION_SERIES}
 
-    rows_written = 0
+    rows = []
     for i, asset_a in enumerate(CORRELATION_SERIES):
         for asset_b in CORRELATION_SERIES[i + 1 :]:
             common_dates = sorted(set(returns_by_series[asset_a]) & set(returns_by_series[asset_b]))
@@ -76,18 +77,20 @@ async def compute_correlations(window_days: int = CORRELATION_WINDOW_DAYS) -> di
 
             x = np.array([returns_by_series[asset_a][d] for d in common_dates])
             y = np.array([returns_by_series[asset_b][d] for d in common_dates])
+            if not np.isfinite(x).all() or not np.isfinite(y).all() or np.std(x)==0 or np.std(y)==0:
+                continue
             correlation = float(np.corrcoef(x, y)[0, 1])
+            if not np.isfinite(correlation):continue
 
-            supabase.table("correlation_matrix").upsert(
+            rows.append(
                 {
                     "as_of": today, "asset_a": asset_a, "asset_b": asset_b,
                     "correlation": round(correlation, 3), "window_days": len(common_dates),
-                },
-                on_conflict="as_of,asset_a,asset_b,window_days",
-            ).execute()
-            rows_written += 1
-
-    return {"rows_written": rows_written}
+                }
+            )
+    if rows:
+        await asyncio.to_thread(lambda:supabase.table("correlation_matrix").upsert(rows,on_conflict="as_of,asset_a,asset_b,window_days").execute())
+    return {"rows_written": len(rows)}
 
 
 @ttl_cache(seconds=1800)
@@ -157,7 +160,7 @@ def _classify_position(close: float, range_high: float, range_low: float) -> str
 
 async def refresh_ipda_ranges() -> dict:
     supabase = get_supabase()
-    rows_written = 0
+    rows = []
 
     for asset in ASSET_SYMBOLS:
         bars = await get_stored_bars(asset)
@@ -170,19 +173,18 @@ async def refresh_ipda_ranges() -> dict:
             range_high = max(b["high"] for b in window)
             range_low = min(b["low"] for b in window)
 
-            supabase.table("ipda_ranges").upsert(
+            rows.append(
                 {
                     "asset": asset, "range_days": range_days,
                     "range_high": range_high, "range_low": range_low,
                     "current_close": current["close"],
                     "position": _classify_position(current["close"], range_high, range_low),
                     "as_of": current["datetime"][:10],
-                },
-                on_conflict="asset,range_days,as_of",
-            ).execute()
-            rows_written += 1
-
-    return {"rows_written": rows_written}
+                }
+            )
+    if rows:
+        await asyncio.to_thread(lambda:supabase.table("ipda_ranges").upsert(rows,on_conflict="asset,range_days,as_of").execute())
+    return {"rows_written": len(rows)}
 
 
 @ttl_cache(seconds=1800)

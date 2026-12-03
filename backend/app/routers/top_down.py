@@ -44,13 +44,28 @@ async def refresh():
     POST /api/market-data/refresh has already run in this cycle — see
     .github/workflows/scheduled-refresh.yml, which always calls market-data
     before top-down."""
+    from app.cache import clear_cache
+    import logging
     results = {}
-    results["cpi"] = await big_picture_service.refresh_cpi_data()
-    results["commodity_index"] = await big_picture_service.refresh_commodity_index()
-    results["macro_regime"] = await big_picture_service.compute_macro_regime()
-    results["seasonality"] = await big_picture_service.refresh_seasonality()
-    results["topdown_bias"] = await intermediate_service.refresh_topdown_bias()
-    results["cot"] = await intermediate_service.refresh_cot_data()
-    results["correlations"] = await short_term_service.compute_correlations()
-    results["ipda_ranges"] = await short_term_service.refresh_ipda_ranges()
-    return results
+    errors = {}
+    stages = (
+        ("cpi", big_picture_service.refresh_cpi_data),
+        ("commodity_index", big_picture_service.refresh_commodity_index),
+        ("macro_regime", big_picture_service.compute_macro_regime),
+        ("seasonality", big_picture_service.refresh_seasonality),
+        ("topdown_bias", intermediate_service.refresh_topdown_bias),
+        ("cot", intermediate_service.refresh_cot_data),
+        ("correlations", short_term_service.compute_correlations),
+        ("ipda_ranges", short_term_service.refresh_ipda_ranges),
+    )
+    for name, run in stages:
+        if name == "macro_regime" and ("cpi" in errors or "commodity_index" in errors):
+            results[name] = {"state": "skipped_dependency_failure"}
+            continue
+        try:
+            results[name] = await run()
+        except Exception as exc:
+            errors[name] = type(exc).__name__
+            logging.getLogger(__name__).warning("Top-down stage %s failed: %s", name, type(exc).__name__)
+    clear_cache()
+    return {**results, "state": "partial" if errors else "updated", "stage_errors": errors}

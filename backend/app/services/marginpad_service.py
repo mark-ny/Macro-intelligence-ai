@@ -35,9 +35,13 @@ async def get(path,params=None):
             HITS.append(t)
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=5),follow_redirects=False) as client:
-                async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json",**({"X-API-Key":get_settings().marginpad_api_key} if get_settings().marginpad_api_key else {})}) as r:
+                async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json",**({"X-API-Key":get_settings().marginpad_api_key} if path=="/api/bot/v1/markets" and get_settings().marginpad_api_key else {})}) as r:
                     if r.status_code>=500 and attempt==0:continue
-                    if r.status_code!=200:raise MarginError("HTTPStatus"+str(r.status_code))
+                    if r.status_code!=200:
+                        # Never log provider error bodies (they may contain private details).
+                        code="HTTPStatus"+str(r.status_code)
+                        if r.status_code==409 and path.endswith("/price"):code="QuoteConflict409"
+                        raise MarginError(code)
                     body=bytearray()
                     async for chunk in r.aiter_bytes():
                         if len(body)+len(chunk)>2000000:raise MarginError("ResponseTooLarge")
@@ -82,12 +86,9 @@ async def discover():
 
 async def verify():
     if not enabled():raise MarginError("ConfigurationRequired")
-    # NAS100 is explicitly documented as Nasdaq 100 in the index simulator.
-    # The public catalog returned 401 in the live probe; a key is optional
-    # for historical research, but identity is not independently verified.
-    if get_settings().marginpad_api_key:
-        catalog=await discover()
-        if symbol() not in {x["symbol"] for x in catalog}:raise MarginError("IndexIdentityNotVerified")
+    # Public historical candles do not require account authentication.
+    # Verify the optional catalogue separately; failures must not stall public
+    # history. No executable quotes or signal promotion from this mapping.
     return True
 
 def rows(frame,limit=600,after=None,ascending=False):
@@ -159,14 +160,47 @@ def status():
         coverage[f]={"loaded":len(b),"latest":b[-1]["datetime"] if b else None,"age_seconds":max(0,(now()-native.parse(b[-1]["datetime"])-timedelta(minutes=FRAMES[f])).total_seconds()) if b else None}
     return {"state":"stored_research","symbol":symbol(),"counts":coverage,"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
 
+def missing_learning_frames():
+    thresholds={"M15":1200,"H1":24,"H4":12}
+    return [f for f,n in thresholds.items() if len(rows(f,n))<n]
+
+async def connection_check():
+    """Safe capability check; never return keys, account data or raw errors."""
+    s=get_settings()
+    result={"enabled":enabled(),"symbol":symbol() or None,
+        "api_key_configured":bool(s.marginpad_api_key),"history_enabled":s.marginpad_history_enabled,
+        "derivatives_enabled":s.marginpad_derivatives_enabled,
+        "requests_per_minute":max(1,min(30,s.marginpad_requests_per_minute)),
+        "tickerall_nasdaq_enabled":s.tickerall_nasdaq_research_enabled,
+        "legacy_qqq_alerts_enabled":s.nasdaq_validated_alerts_enabled,
+        "catalogue":"not_configured","quote":{"state":"disabled","price":None}}
+    if not enabled():return result
+    if s.marginpad_api_key:
+        try:
+            markets=await discover()
+            result["catalogue"]="authenticated_index_verified" if symbol() in {x["symbol"] for x in markets} else "authenticated_mapping_unverified"
+        except Exception as exc:
+            result["catalogue"]=str(exc) if isinstance(exc,MarginError) else type(exc).__name__
+    result["quote"]=await quote()
+    if result["quote"]["state"]=="unavailable":
+        b=await asyncio.to_thread(rows,"M15",1)
+        if b:
+            # Historical reference is explicitly NOT a replacement live quote.
+            result["last_completed_reference"]={"close":b[-1]["close"],"bar_start":b[-1]["datetime"],"live":False}
+    return result
+
 async def scheduled():
     if not enabled() or not get_settings().marginpad_history_enabled:return {"state":"disabled","asset_errors":{}}
     slot=int(now().timestamp())//3600
     results={};errors={}
+    missing=await asyncio.to_thread(missing_learning_frames)
     # Refresh M15 every hour; alternate higher frames. Backfill only in
     # designated slots so historical pages cannot crowd out live observations.
     plan=[("M15","recent"),("H1" if slot%2==0 else "H4","recent")]
-    if slot%8==3:plan.append((LEARNING[(slot//8)%3],"backfill"))
+    # Bootstrap all required learning frames on first run, within 3 requests.
+    for frame in missing:
+        if (frame,"recent") not in plan:plan.append((frame,"recent"))
+    if not missing and slot%8==3:plan.append((LEARNING[(slot//8)%3],"backfill"))
     for frame,mode in plan:
         try:results[frame+"_"+mode]=await collect(frame,mode)
         except Exception as exc:errors[frame+"_"+mode]=str(exc) if isinstance(exc,MarginError) else type(exc).__name__
