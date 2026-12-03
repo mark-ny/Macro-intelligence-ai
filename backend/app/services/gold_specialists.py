@@ -105,5 +105,5 @@ def rank(candidates,artifact):
         # evidence to reverse the direction.
         strategy=votes.get("strategy",{})
         if strategy.get("mean_known_r") is not None and strategy["mean_known_r"]<=0:continue
-        out.append({**p,"specialist_score":score,"specialist_votes":votes,"specialist_version":VERSION})
+        out.append({**p,"specialist_score":score,"specialist_votes":votes,"specialist_context":c,"specialist_version":VERSION})
     return sorted(out,key=lambda p:(p["specialist_score"],p["net_rr"]),reverse=True)
