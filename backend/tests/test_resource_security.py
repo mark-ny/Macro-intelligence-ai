@@ -65,3 +65,16 @@ async def test_nasdaq_alert_withheld_before_provider_and_database_reads(monkeypa
     r=await alerts.refresh_alerts(asset_filter=["NQ"])
     assert r["sent"]==0 and r["skipped"]["NQ"]=="outbound_withheld_exact_policy_validation_required"
     desk.assert_not_awaited();send.assert_not_awaited()
+
+
+def test_shared_portfolio_exposure_separates_pending_and_open():
+    from app.services.paper_portfolio_service import summarize_portfolio
+    rows=[{"asset":"XAUUSD","direction":"long","status":"open","notional_usd":500},
+          {"asset":"NQ","direction":"short","status":"pending","notional_usd":500},
+          {"asset":"XAUUSD","direction":"long","status":"closed","net_pnl_usd":100}]
+    r=summarize_portfolio(iter(rows))
+    assert r["realized_equity"]==10100 and r["reserved_notional"]==1000
+    assert r["exposure"]["by_asset"][0]["open_notional"]==500
+    assert r["exposure"]["by_asset"][1]["pending_notional"]==500
+    assert r["exposure"]["by_asset"][1]["short_notional"]==500
+    assert r["exposure"]["unreserved_realized_equity"]==9100
