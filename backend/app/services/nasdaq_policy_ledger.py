@@ -25,7 +25,7 @@ def outcome(signal,frozen,rows,now):
     side=1 if signal["direction"]=="long" else -1
     entry=float(signal["entry_limit"]);stop=float(signal["stop"]);target=float(signal["targets"][0]["price"])
     risk=abs(entry-stop)+COST*entry
-    entered=False
+    entered=False;last_close=None
     def finish(reason,at,exit_price=None):
         net_r=(side*(exit_price-entry)-COST*entry)/risk if exit_price is not None else None
         return {"reason":reason,"ended_at":at.isoformat(),"target_win":reason=="target" and net_r is not None and net_r>0,"net_r":net_r,"unknown":reason=="coverage_unknown"}
@@ -40,7 +40,7 @@ def outcome(signal,frozen,rows,now):
         try:o,h,l,c=(float(row[k]) for k in ("open","high","low","close"))
         except (KeyError,ValueError,TypeError):return finish("coverage_unknown",end)
         if not all(isfinite(x) and x>0 for x in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:return finish("coverage_unknown",end)
-        cursor=end
+        cursor=end;last_close=c
         hit_stop=l<=stop if side==1 else h>=stop
         hit_target=h>=target if side==1 else l<=target
         if not entered:
@@ -56,7 +56,7 @@ def outcome(signal,frozen,rows,now):
     horizon=deadline if entered else expiry
     if now<horizon+GRACE:return None
     if cursor+INTERVAL<=horizon:return finish("coverage_unknown",cursor)
-    return finish("timeout" if entered else "unfilled",horizon)
+    return finish("timeout" if entered else "unfilled",horizon,last_close if entered else None)
 
 def evidence(rows,now):
     # Latest 365 days of one fixed policy; chronological, no best-cohort selection.
@@ -91,6 +91,7 @@ async def refresh():
                     saved=db.table("price_learning_cohorts").update({"forward":result,"evaluated_at":now.isoformat()}).eq("id",row["id"]).eq("asset","NQ").eq("version",VERSION).is_("evaluated_at","null").execute()
                     updated+=len(saved.data)
             before=report()
+            if before["pending"]:return {"state":"awaiting_prior_outcome","updated":updated,"asset_errors":{}}
             desk=(await alerts.get_desk("NQ"))["latest"];primary=await alerts.get_latest_decision("NQ")
             daily=await alerts.get_stored_bars("NQ",days_back=14)
             dates=[b["datetime"][:10] for b in daily if b["datetime"][:10]<now.date().isoformat()]
@@ -103,7 +104,8 @@ async def refresh():
             if not saved.data:return {"state":"already_recorded","updated":updated,"asset_errors":{}}
             enabled,token,chat=alerts.configuration()
             if not (before["eligible"] and get_settings().nasdaq_validated_alerts_enabled and enabled and alerts.valid_config(token,chat)):return {"state":"recorded_research_only","updated":updated,"asset_errors":{}}
-            if datetime.now(timezone.utc)>=utc_time(signal["expires_at"]):return {"state":"recorded_expired","asset_errors":{}}
+            send_now=datetime.now(timezone.utc)
+            if send_now>=utc_time(signal["expires_at"]) or send_now.replace(minute=send_now.minute//15*15,second=0,microsecond=0)!=now.replace(minute=now.minute//15*15,second=0,microsecond=0):return {"state":"recorded_expired","asset_errors":{}}
             from app.services.signal_lifecycle_service import destination_hash,register_signal
             key="setup:v1:NQ:"+signal["observation_date"]
             signal={**signal,"validation_policy":VERSION}
