@@ -210,11 +210,11 @@ def fit(frames):
         "replay_nonzero_weights":int(np.count_nonzero(frozen_q)),
         "replay_training_updates":frozen_meta["training_updates"],"trained_bars":len(bars)}
     return artifact,metrics
-def forward(artifact,frozen):
+def forward(artifact,frozen,instrument=None):
     # Fetch the earliest later observations; no moving-window selection.
     merged={}
     for frame,ctx in artifact["context"].items():
-        tail=read(frame,1200,ctx[-1]["datetime"],True) if ctx else []
+        tail=(read(frame,1200,ctx[-1]["datetime"],True,instrument=instrument) if instrument else read(frame,1200,ctx[-1]["datetime"],True)) if ctx else []
         merged[frame]=ctx+tail
     bars=merged["M15"];start=next((i for i,b in enumerate(bars) if feed.parse(b["datetime"])>feed.parse(frozen)),len(bars))
     if len(bars)-start<FUTURE:return None
