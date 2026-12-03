@@ -8,10 +8,9 @@ from app.services.signal_lifecycle_service import destination_hash
 TASKS=[];RADAR={"state":"disabled","qualified":[],"candidates":[]};DIAGNOSTIC=None
 def enabled():return feed.configured() and bool(learning.symbol()) and get_settings().tickerall_live_research_enabled
 async def refresh_prices():
-    """Bounded narrow REST catch-up when an already connected stream is fresh.
-    Do not keep requesting while session is cold or quotes are absent."""
+    """Bounded REST collection, independent of optional WebSocket.
+    Account verification prevents candle requests on cold sessions."""
     t=feed.now();symbol=learning.symbol()
-    if not paper.quote_valid(stream.snapshot()["quotes"].get(symbol),t):return
     async with feed.LOCK:
         await feed.verify_symbol(symbol)
         windows={"M15":6,"M5":3}

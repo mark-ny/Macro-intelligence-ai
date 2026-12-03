@@ -11,8 +11,26 @@ def fresh(bar,frame,now,seconds):
 def m5_confirm(bars,side,now,setup_end):
     if len(bars)<3:return False
     b=bars[-3:];ts=[feed.parse(x["datetime"]) for x in b]
-    if any(y-x!=timedelta(minutes=5) for x,y in zip(ts,ts[1:])) or not fresh(b[-1],"M5",now,600) or close_time(b[-1],"M5")<setup_end:return False
+    if any(y-x!=timedelta(minutes=5) for x,y in zip(ts,ts[1:])) or not fresh(b[-1],"M5",now,600) or close_time(b[-1],"M5")<=setup_end:return False
     return b[-1]["close"]>max(x["high"] for x in b[:-1]) if side==1 else b[-1]["close"]<min(x["low"] for x in b[:-1])
+def uninvalidated(p,bars,now):
+    # Require all completed M5 observations since confirmation; a target
+    # or stop already crossed on the bid path invalidates the idea.
+    start=feed.parse(p["confirmed_at"])
+    end=now.replace(minute=now.minute//5*5,second=0,microsecond=0)
+    after=[b for b in bars if feed.parse(b["datetime"])>=start and close_time(b,"M5")<=end]
+    expected=int((end-start).total_seconds()//300)
+    if expected<1 or len(after)!=expected:return False
+    if any(feed.parse(b["datetime"])!=start+i*timedelta(minutes=5) for i,b in enumerate(after)):return False
+    for b in after:
+        if p["side"]==1 and (b["low"]<=p["stop"] or b["high"]>=p["target"]):return False
+        if p["side"]==-1:
+            # Bid bars alone cannot establish an unbreached ask stop.
+            # A bar-level spread is a conservative approximation, not a
+            # verified intrabar ask path.
+            if b.get("spread") is None:return False
+            if b["high"]+b["spread"]>=p["stop"] or b["low"]<=p["target"]:return False
+    return True
 def qualify(p,quote,now):
     if not quote or not quote.get("fresh"):return None
     if not 0<=(now-feed.parse(quote["timestamp"])).total_seconds()<=20:return None
@@ -60,7 +78,7 @@ def calculate(frames,m5,quote,now):
     if not quote or not quote.get("fresh"):result["state"]="awaiting_fresh_quote";return result
     qualified=[]
     for p in result["candidates"]:
-        if p["side"]!=side:continue
+        if p["side"]!=side or not uninvalidated(p,m5,now):continue
         q=qualify(p,quote,now)
         if q:qualified.append(q)
     result["qualified"]=sorted(qualified,key=lambda x:(-x["net_rr"],x["model"]))
