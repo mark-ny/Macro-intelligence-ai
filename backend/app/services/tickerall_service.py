@@ -205,9 +205,11 @@ async def repair_recent_gap(symbol,frame,slot=None):
         # Include known boundaries for overlap, but count only target opens.
         delta=timedelta(seconds=FRAMES[frame])
         rows,report=await request_window(symbol,frame,start-delta,end+delta)
+        stamps={parse(r["bar_start"]) for r in rows}
+        if any((t-start)%delta for t in stamps):raise FeedError("MisalignedRepairCandle")
         await asyncio.to_thread(store,symbol,frame,rows)
-        recovered=sum(start<=parse(r["bar_start"])<=end for r in rows)
         expected=int((end-start)/delta)+1
+        recovered=sum(start+i*delta in stamps for i in range(expected))
         return {**report,"state":"recovered" if recovered==expected else "unresolved",
             "expected_intervals":expected,"recovered_intervals":recovered,
             "gap_start":iso(start),"gap_end":iso(end),"session_calendar_verified":False,"asset_errors":{}}
