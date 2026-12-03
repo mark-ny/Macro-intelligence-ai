@@ -78,3 +78,58 @@ def block_bootstrap(returns, seed=1518):
             "net_p05_pct":round(totals[9],6),"net_median_pct":round(totals[99],6),
             "drawdown_p95_pct":round(drawdowns[189],6),
             "negative_path_fraction":sum(x<0 for x in totals)/200}
+
+def synchronized_replay(symbol,cursor):
+    """One causal clock for three broker-native chart windows."""
+    if cursor.tzinfo is None or cursor>feed.now():raise ValueError("Invalid replay cursor")
+    return {"symbol":symbol,"cursor":cursor.isoformat(),
+        "frames":{frame:replay(symbol,frame,cursor) for frame in ("M15","H1","H4")},
+        "methodology":"Shared UTC cursor; only completed native bars; no vintage guarantee."}
+
+def portfolio_risk(state,paused,as_of):
+    from app.services.gold_broker_paper import RISK,MAX_NOTIONAL,DAILY_LOSS,GAP
+    equity=state["equity"];start=state["day_start_equity"];active=state.get("active")
+    floor=start*(1-DAILY_LOSS)
+    budget_current=state.get("day")==as_of.date().isoformat()
+    mark_fresh=False;mark_pnl=None
+    if active:
+        mark_fresh=0<=(as_of-feed.parse(active["last_observed_at"])).total_seconds()<=GAP
+        if mark_fresh and isfinite(active["unrealized_pnl"]):mark_pnl=active["unrealized_pnl"]
+    marked=equity+(mark_pnl or 0) if not active or mark_pnl is not None else None
+    planned=active["risk_usd"] if active else 0.
+    notional=active["entry"]*active["units"] if active else 0.
+    return {"as_of":as_of.isoformat(),"paused":paused,"active_positions":int(bool(active)),
+        "realized_equity":equity,"marked_equity":marked,"mark_fresh":mark_fresh if active else None,
+        "entry_notional_usd":notional,"planned_risk_usd":planned,
+        "entry_notional_pct":100*notional/equity if equity>0 else None,
+        "planned_risk_pct":100*planned/equity if equity>0 else None,
+        "budget_day":state.get("day"),"daily_loss_floor":floor if budget_current else None,"remaining_marked_loss_budget":max(0,marked-floor) if marked is not None and budget_current else None,
+        "limits":{"risk_pct":RISK*100,"notional_pct":MAX_NOTIONAL*100,"daily_loss_pct":DAILY_LOSS*100},
+        "coverage_unknown_count":state.get("unknown",0),
+        "state":"stale_mark" if active and not mark_fresh else "paused" if paused else "budget_day_not_current" if not budget_current else "daily_guard" if marked is not None and marked<=floor else "observed",
+        "methodology":"Virtual single-instrument exposure only. Planned risk is not maximum loss; stale marks and unknown coverage are not zero P&L."}
+
+def journal_summary(rows):
+    """Bounded recent terminal events, never a lifetime portfolio claim."""
+    groups={};known=unknown=wins=target_wins=0;total=0.;r_values=[];seen=set()
+    for row in rows[:200]:
+        p=row["payload"];kind=row["kind"]
+        if kind not in ("closed","coverage_unknown") or row["event_id"] in seen:continue
+        seen.add(row["event_id"])
+        pnl=p.get("pnl");risk=p.get("risk_usd")
+        valid=kind=="closed" and isinstance(pnl,(int,float)) and isfinite(pnl)
+        r=pnl/risk if valid and isinstance(risk,(int,float)) and isfinite(risk) and risk>0 else None
+        key=(str(p.get("model","unknown")),str(p.get("entry_regime","unrecorded")))
+        b=groups.setdefault(key,{"model":key[0],"regime":key[1],"outcomes":0,"known":0,"wins":0,"unknown":0,"known_pnl":0.})
+        b["outcomes"]+=1
+        if valid:
+            known+=1;wins+=int(pnl>0);target_wins+=int(pnl>0 and p.get("reason")=="target");total+=pnl
+            b["known"]+=1;b["wins"]+=int(pnl>0);b["known_pnl"]+=pnl
+            if r is not None:r_values.append(r)
+        else:unknown+=1;b["unknown"]+=1
+    n=known+unknown
+    return {"outcomes":n,"known":known,"unknown":unknown,"positive_net_outcomes":wins,
+        "target_wins":target_wins,"target_success_rate":target_wins/n if n else None,
+        "known_net_pnl_usd":round(total,6),"mean_known_r":sum(r_values)/len(r_values) if r_values else None,
+        "r_samples":len(r_values),"groups":list(groups.values()),"sample_limit":200,
+        "methodology":"Recent terminal virtual events only; unknown outcomes count against target success, but no invented P&L; not policy-specific validation."}
