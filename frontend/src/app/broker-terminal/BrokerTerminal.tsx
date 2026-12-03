@@ -2,6 +2,7 @@
 import {useState,useEffect,useCallback} from "react";
 import Link from "next/link";
 import {createClient} from "@/lib/supabase/client";
+import BrokerResearchTools from "./BrokerResearchTools";
 import {PriceChart} from "../ict-workspace/PriceChart";
 import type {IctWorkspace} from "@/lib/apiClient";
 const BASE=process.env.NEXT_PUBLIC_API_URL??"http://localhost:8000";
@@ -108,6 +109,7 @@ export default function BrokerTerminal(){
  <div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} liveQuote={quote?.fresh?quote.bid:null}/></div><p className="mt-2 text-xs text-muted">M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid line is separate from broker-confirmed completed historical bars. No synthetic candle is saved or used for training. Daily and longer candles have a conservative completion buffer.</p>
  <div className="mt-3 flex flex-wrap gap-2"><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("recent")}>Sync recent candles</button><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("backfill")}>Download next history window</button></div>
  <p className="mt-2 text-xs text-muted">{current?.bars.length??0} recent completed bars displayed · History cursor {current?.job?.cursor_at??"not started"} · {current?.job?.status??"pending setup"}</p></section>
- <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Backfills are bounded and resumable; partial windows do not advance the cursor. This release does not retrain AI on broker data.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
+ <BrokerResearchTools key={symbol} symbol={symbol}/>
+ <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Backfills are bounded and resumable; partial windows do not advance the cursor. Native Gold learning uses a separate research dataset in the Gold AI lab.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
  </div>
 }
