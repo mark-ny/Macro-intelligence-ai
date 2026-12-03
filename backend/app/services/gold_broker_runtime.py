@@ -35,7 +35,7 @@ async def notify(candidate=None,event=None):
         payload={"kind":"broker_gold_research","symbol":learning.symbol(),"candidate":candidate}
     else:
         eid,kind,p=event
-        if kind=="opened":return # setup message already covers the opportunity
+        if kind=="opened" or not p.get("accuracy_gate"):return # only report lifecycle of evidence-gated entries
         key="broker-paper:v1:"+scope+":"+eid+":"+fingerprint
         body=f"MT5 GOLD | PAPER LAB {kind.upper()}\n{learning.symbol()} · {p.get('reason')}\n"
         if p.get("pnl") is not None:body+=f"Simulated net P&L USD {p['pnl']:.2f}\n"
@@ -71,7 +71,7 @@ async def paper_loop():
             if candidate:
                 candidate["expires_at"]=min(candidate["expires_at"],candidates[0]["expires_at"])
             event=await asyncio.to_thread(paper.tick,quote,candidate)
-            if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id"):await notify(candidate=candidate)
+            if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id") and event[2].get("accuracy_gate"):await notify(candidate={**candidate,"accuracy_gate":True,"entry":event[2]["entry"]})
             if event:await notify(event=event)
         except asyncio.CancelledError:raise
         except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
