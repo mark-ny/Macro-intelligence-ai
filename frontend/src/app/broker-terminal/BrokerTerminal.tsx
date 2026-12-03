@@ -26,7 +26,20 @@ export default function BrokerTerminal(){
  const [discovery,setDiscovery]=useState<Discovery|null>(null),[search,setSearch]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [streamError,setStreamError]=useState(false);
  const refreshStatus=useCallback(async()=>{const s:Status=await (await request("status")).json();setStatus(s);setSymbol(v=>s.symbols.includes(v)?v:s.symbols[0]??"");},[]);
- useEffect(()=>{refreshStatus().catch(e=>setNotice(e.message));},[refreshStatus]);
+ useEffect(()=>{
+   const controller=new AbortController();
+   request("status","GET",controller.signal)
+     .then(response=>response.json())
+     .then((s:Status)=>{
+       if(controller.signal.aborted)return;
+       setStatus(s);
+       setSymbol(v=>s.symbols.includes(v)?v:s.symbols[0]??"");
+     })
+     .catch(e=>{
+       if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:"Broker status unavailable");
+     });
+   return()=>controller.abort();
+ },[]);
  const selected=symbol?new URLSearchParams({symbol,timeframe:frame}).toString():"";
  useEffect(()=>{if(!selected||!status?.configured)return;const ctl=new AbortController();
    const load=async()=>{try{const h=await (await request("candles?"+selected,"GET",ctl.signal)).json();if(!ctl.signal.aborted)setHistory(h)}catch(e){if(!ctl.signal.aborted)setNotice(e instanceof Error?e.message:"Stored candles unavailable")}};
