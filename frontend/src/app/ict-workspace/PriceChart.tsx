@@ -24,7 +24,7 @@ function rsi(bars:Bar[]){
  return down===0?up===0?50:100:100-100/(1+up/down);
  });
 }
-export function PriceChart({data,signal=null,frame="daily"}:{data:IctWorkspace;signal?:TerminalSignal|null;frame?:string}){
+export function PriceChart({data,signal=null,frame="daily",liveQuote=null}:{data:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">;signal?:TerminalSignal|null;frame?:string;liveQuote?:number|null}){
  const all=data.bars;
  const [count,setCount]=useState(90),[offset,setOffset]=useState(0),[kind,setKind]=useState<"candle"|"line"|"area">("candle");
  const [showZones,setZones]=useState(true),[showTargets,setTargets]=useState(true),[showTrade,setTrade]=useState(true),[showStructure,setStructure]=useState(true);
@@ -35,7 +35,7 @@ export function PriceChart({data,signal=null,frame="daily"}:{data:IctWorkspace;s
  const series=useMemo(()=>({sma:moving(all,20,false),ema:moving(all,50,true),rsi:rsi(all)}),[all]);
  const end=Math.max(1,all.length-Math.min(offset,Math.max(0,all.length-12))),start=Math.max(0,end-count);
  const bars=all.slice(start,end);
- if(!bars.length)return <div className="rounded border border-dashed border-border py-16 text-center text-sm text-muted">No completed {frame} bars available. Enable the optional 5m feed for that timeframe.</div>;
+ if(!bars.length)return <div className="rounded border border-dashed border-border py-16 text-center text-sm text-muted">No completed {frame} bars available. Collect or enable the corresponding data feed.</div>;
  const first=bars[0].datetime,last=bars[bars.length-1].datetime;
  const zones=data.zones.filter(z=>z.date<=last&&z.status!=="invalidated"&&z.status!=="filled").slice(-8);
  const targets=data.targets.slice(0,6);
@@ -44,6 +44,8 @@ export function PriceChart({data,signal=null,frame="daily"}:{data:IctWorkspace;s
  if(showZones){lows.push(...zones.map(z=>z.low));highs.push(...zones.map(z=>z.high))}
  if(showTargets){lows.push(...targets.map(z=>z.level));highs.push(...targets.map(z=>z.level))}
  if(showTrade&&signal){lows.push(signal.stop,signal.entry,signal.entry_limit,...signal.targets.map(t=>t.price));highs.push(signal.stop,signal.entry,signal.entry_limit,...signal.targets.map(t=>t.price))}
+ const activeQuote=offset===0&&liveQuote!==null&&Number.isFinite(liveQuote)&&liveQuote>0?liveQuote:null;
+ if(activeQuote!==null){lows.push(activeQuote);highs.push(activeQuote)}
  const transform=(v:number)=>log?Math.log(Math.max(v,.00001)):v;
  const inverse=(v:number)=>log?Math.exp(v):v;
  const min=transform(Math.min(...lows)),max=transform(Math.max(...highs)),span=Math.max(max-min,Math.abs(max)*.0001,.0001);
@@ -105,6 +107,7 @@ export function PriceChart({data,signal=null,frame="daily"}:{data:IctWorkspace;s
  {levels.map(v=><g key={v.label}><line x1={L} x2={R} y1={y(v.p)} y2={y(v.p)} stroke={v.color} strokeDasharray="6 3"/><text x={L+5} y={y(v.p)-4} fill={v.color} fontSize="11">{v.label} {fmt(v.p)}</text></g>)}
  {drawings.map((d,i)=>d.kind==="level"?<g key={i}><line x1={L} x2={R} y1={y(d.a.price)} y2={y(d.a.price)} stroke="#60a5fa"/><text x={L+5} y={y(d.a.price)-4} fill="#60a5fa" fontSize="10">{fmt(d.a.price)}</text></g>:d.b&&d.kind==="trend"?<line key={i} x1={x(indexFor(d.a.date))} y1={y(d.a.price)} x2={x(indexFor(d.b.date))} y2={y(d.b.price)} stroke="#a78bfa" strokeWidth="2"/>:d.b?<g key={i}>{[0,.236,.382,.5,.618,.705,.786,1].map(f=>{const price=d.a.price+(d.b!.price-d.a.price)*f;return <g key={f}><line x1={L} x2={R} y1={y(price)} y2={y(price)} stroke="#a78bfa" opacity=".7"/><text x={L+5} y={y(price)-3} fontSize="10" fill="#a78bfa">{f} · {fmt(price)}</text></g>})}</g>:null)}
  {anchor&&<circle cx={x(indexFor(anchor.date))} cy={y(anchor.price)} r="5" fill="#a78bfa"/>}
+ {activeQuote!==null&&<g><line x1={L} x2={R} y1={y(activeQuote)} y2={y(activeQuote)} stroke="#34d399" strokeDasharray="6 3"/><text x={R-8} y={y(activeQuote)-5} textAnchor="end" fill="#34d399" fontSize="11">LIVE BID {fmt(activeQuote)}</text></g>}
  <line x1={L} x2={R} y1={y(lastClose)} y2={y(lastClose)} stroke="#38bdf8" strokeDasharray="2 5" opacity=".65"/>
  {hover&&<g><line x1={x(Math.min(hover.index,bars.length-1))} x2={x(Math.min(hover.index,bars.length-1))} y1={T} y2={B} stroke="currentColor" opacity=".5" strokeDasharray="3 3"/><line x1={L} x2={R} y1={y(hover.price)} y2={y(hover.price)} stroke="currentColor" opacity=".5" strokeDasharray="3 3"/></g>}
  </g>
