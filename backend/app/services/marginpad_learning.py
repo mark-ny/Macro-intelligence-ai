@@ -8,6 +8,7 @@ from app.services import marginpad_service as mp,gold_broker_learning as engine
 from app.services.continuous_learning_service import digest
 from app.services.intraday_learning_service import SHAPE
 from app.services.tickerall_service import parse
+import logging
 
 VERSION="marginpad-nas100-native-q-v1"
 def cohorts(fields="*"):return mp.scoped("broker_learning_cohorts",fields).eq("version",VERSION).order("observation_date",desc=True)
@@ -70,11 +71,20 @@ async def refresh():
                 await asyncio.to_thread(lambda:get_supabase().table("broker_learning_cohorts").update({"forward":out,"evaluated_at":mp.now().isoformat()}).eq("id",latest["id"]).eq("dataset",mp.dataset()).eq("symbol",mp.symbol()).eq("version",VERSION).is_("evaluated_at","null").execute())
             if latest and (sum(parse(b["datetime"])>parse(latest["artifact"]["trained_through"]) for b in bars)<engine.RETRAIN or latest["observation_date"]==bars[-1]["datetime"][:10]):return {"state":"awaiting_new_bars","asset_errors":{}}
             artifact,historical=await asyncio.to_thread(engine.fit,frames,features)
-            if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","asset_errors":{}}
+            if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","valid_features":historical["valid_feature_bars"],"holdout_valid_steps":historical["valid_steps"],"asset_errors":{}}
             artifact["provider"]="marginpad";artifact["instrument"]=mp.symbol()
             await asyncio.to_thread(lambda:get_supabase().table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":mp.now().isoformat(),"artifact":artifact,"historical":historical},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
-            return {"state":"frozen","asset_errors":{}}
-        except Exception as exc:return {"state":"failed","asset_errors":{"marginpad_learning":type(exc).__name__}}
+            # Confirm the stored artifact matches the trained weights. Do not
+            # claim a model was saved merely because an upsert was attempted.
+            saved=await asyncio.to_thread(lambda:cohorts("artifact,historical").eq("observation_date",bars[-1]["datetime"][:10]).limit(1).execute().data)
+            if not saved:raise RuntimeError("ModelPersistenceMissing")
+            actual=saved[0]["artifact"];audit=saved[0]["historical"]["learning_audit"]
+            if digest(actual["q"])!=audit["incumbent_weight_hash"] or digest(actual["experience_replay"]["q"])!=audit["replay_weight_hash"]:raise RuntimeError("ModelPersistenceHashMismatch")
+            if audit["incumbent_nonzero_weights"]==0 or audit["replay_nonzero_weights"]==0:return {"state":"frozen_no_nonzero_weights","audit":audit,"asset_errors":{}}
+            return {"state":"frozen_verified","audit":audit,"asset_errors":{}}
+        except Exception as exc:
+            logging.getLogger(__name__).warning("MarginPad learning failed: %s",type(exc).__name__)
+            return {"state":"failed","asset_errors":{"marginpad_learning":type(exc).__name__}}
 
 def report():
     if not mp.enabled():return {"state":"disabled","history":[]}
