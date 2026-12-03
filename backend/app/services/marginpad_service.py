@@ -40,7 +40,16 @@ async def get(path,params=None):
                     if r.status_code!=200:
                         # Never log provider error bodies (they may contain private details).
                         code="HTTPStatus"+str(r.status_code)
-                        if r.status_code==409 and path.endswith("/price"):code="QuoteConflict409"
+                        if r.status_code==409 and path.endswith("/price"):
+                            code="QuoteConflict409"
+                            body=bytearray()
+                            async for chunk in r.aiter_bytes():
+                                if len(body)+len(chunk)>4096:break
+                                body.extend(chunk)
+                            try:
+                                payload=json.loads(body)
+                                if isinstance(payload,dict) and payload.get("error")=="market_closed" and payload.get("symbol")==symbol():code="MarketClosed"
+                            except (ValueError,UnicodeDecodeError):pass
                         raise MarginError(code)
                     body=bytearray()
                     async for chunk in r.aiter_bytes():
@@ -150,7 +159,9 @@ async def quote():
         price=number(p["price"]);stamp=datetime.fromtimestamp(number(p["ts"])/1000,timezone.utc)
         if price<=0 or stamp>now()+timedelta(seconds=30):raise MarginError("InvalidQuote")
         return {"state":"recent" if now()-stamp<=timedelta(seconds=120) else "aged","price":price,"as_of":stamp.isoformat(),"executable":False}
-    except Exception as exc:return {"state":"unavailable","price":None,"diagnostic":str(exc) if isinstance(exc,MarginError) else type(exc).__name__}
+    except MarginError as exc:
+        return {"state":"market_closed" if str(exc)=="MarketClosed" else "unavailable","price":None,"diagnostic":str(exc),"executable":False}
+    except Exception as exc:return {"state":"unavailable","price":None,"diagnostic":type(exc).__name__,"executable":False}
 
 def status():
     if not enabled():return {"state":"disabled_or_mapping_required","symbol":symbol() or None,"counts":{}}
@@ -182,7 +193,7 @@ async def connection_check():
         except Exception as exc:
             result["catalogue"]=str(exc) if isinstance(exc,MarginError) else type(exc).__name__
     result["quote"]=await quote()
-    if result["quote"]["state"]=="unavailable":
+    if result["quote"]["state"] in ("unavailable","market_closed"):
         b=await asyncio.to_thread(rows,"M15",1)
         if b:
             # Historical reference is explicitly NOT a replacement live quote.
