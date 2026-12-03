@@ -6,7 +6,7 @@ Existing paper records without policy IDs are excluded, not relabeled.
 """
 from math import sqrt,isfinite
 import numpy as np
-from app.services import gold_broker_learning as learning
+from app.services import gold_broker_learning as learning,gold_paper_feedback as feedback
 from app.services.intraday_learning_service import SHAPE,action
 
 TARGET=.80
@@ -16,7 +16,7 @@ MAX_UNKNOWN=.05
 
 def empty(policy_id):
     return {"policy_id":policy_id,"outcomes":0,"target_wins":0,"unknown":0,
-        "net_r":0.0,"days":[],"loss_reasons":{}}
+        "net_r":0.0,"days":[],"loss_reasons":{},"recent":[]}
 
 def record(stats,kind,event):
     """Called within the existing atomic paper-state/journal commit."""
@@ -34,6 +34,7 @@ def record(stats,kind,event):
         out["loss_reasons"][reason]=out["loss_reasons"].get(reason,0)+1
     day=event["closed_at"][:10]
     if day not in out["days"] and len(out["days"])<366:out["days"].append(day)
+    out["recent"]=[*stats.get("recent",[]),{"win":int(win),"unknown":int(not known),"net_r":pnl/risk if known else 0.0,"closed_at":event["closed_at"]}][-30:]
     return out
 
 def evidence(stats):
@@ -45,21 +46,30 @@ def evidence(stats):
     z=1.96
     lower=(p+z*z/(2*n)-z*sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n) if n else None
     mean_r=stats["net_r"]/n if n else None
-    passed=bool(n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
+    recent=stats.get("recent",[]) if stats else []
+    rn=len(recent);rw=sum(x["win"] for x in recent);ru=sum(x["unknown"] for x in recent);rr=sum(x["net_r"] for x in recent)
+    drift_ok=rn>=30 and rw/rn>=TARGET and ru/rn<=MAX_UNKNOWN and rr>0
+    passed=bool(drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
     return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
         "observed_win_rate":p,"wilson_lower":max(0,lower) if lower is not None else None,"mean_net_r":mean_r,
         "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
         "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
-        "alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {}}
+        "alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {},
+        "recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
+        "drift_state":"stable" if drift_ok else "collecting_recent_evidence" if rn<30 else "recent_performance_below_gate"}
 
 def policies(row):
     if not row or not row.get("forward"):return []
     artifact=row["artifact"];forward=row["forward"];out=[]
     replay=artifact.get("experience_replay")
     if replay and (forward.get("experience_replay") or {}).get("comparison")=="review_only":
-        out.append((row["id"]+":replay",replay["q"]))
+        if artifact.get("paper_feedback",{}).get("state")=="trained":
+            out.append((row["id"]+":replay-feedback-v1",replay["q"],artifact["paper_feedback"]))
+        out.append((row["id"]+":replay",replay["q"],None))
     if forward.get("status")=="review_required":
-        out.append((row["id"]+":incumbent",artifact["q"]))
+        if artifact.get("paper_feedback",{}).get("state")=="trained":
+            out.append((row["id"]+":incumbent-feedback-v1",artifact["q"],artifact["paper_feedback"]))
+        out.append((row["id"]+":incumbent",artifact["q"],None))
     return out
 
 def selected_policy(state):
@@ -72,21 +82,24 @@ def selected_policy(state):
     else:
         rows=query.limit(8).execute().data
     for row in rows:
-        for policy_id,raw in policies(row):
+        for policy_id,raw,feedback_artifact in policies(row):
             if policy_id in retired or (pinned and pinned!=policy_id):continue
             q=np.asarray(raw,dtype=float)
-            if q.shape==SHAPE and np.isfinite(q).all():return policy_id,q
+            if q.shape==SHAPE and np.isfinite(q).all():return policy_id,q,feedback_artifact
     return None
 
 def qualify_model(candidates,features,state,policy):
     stats=state.get("validation")
     result=evidence(stats)
     if not policy:return [],{**result,"model_state":"awaiting_forward_validated_model","alert_eligible":False}
-    policy_id,q=policy
+    policy_id,q=policy[:2]
+    feedback_artifact=policy[2] if len(policy)>2 else None
     _,_,states,gates=features
     if not states or states[-1] is None or not gates[-1]:
         return [],{**result,"model_state":"unaligned","alert_eligible":False}
     vote=action(q,states[-1],0,gates[-1])
     eligible=bool(result["alert_eligible"] and result["policy_id"]==policy_id)
     selected=[{**p,"policy_id":policy_id,"model_vote":vote,"accuracy_gate":eligible} for p in candidates if vote and p["side"]==vote]
-    return selected,{**result,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}
+    market_regime=feedback.regime(states[-1],gates[-1])
+    selected=feedback.rank(selected,market_regime,feedback_artifact)
+    return selected,{**result,"market_regime":market_regime,"feedback_examples":feedback_artifact.get("examples",0) if feedback_artifact else 0,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}
