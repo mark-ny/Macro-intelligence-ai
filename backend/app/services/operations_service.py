@@ -3,13 +3,18 @@ from datetime import datetime,timezone,timedelta
 from app.config import get_settings
 from app.database import get_supabase
 from app.services.data_status_service import get_data_status
+from app.cache import cache_stats
+import sys
+import resource
 
 async def status():
     db=get_supabase();s=get_settings();now=datetime.now(timezone.utc)
     runs=db.table("refresh_run_reports").select("*").order("reported_at",desc=True).limit(10).execute().data
     used=db.table("openrouter_request_events").select("id",count="exact",head=True).gte("requested_at",(now-timedelta(days=1)).isoformat()).execute().count or 0
     flags={k:bool(getattr(s,k,"")) for k in ("supabase_url","supabase_service_key","fred_api_key","twelvedata_api_key","currents_api_key","openrouter_api_key","refresh_token")}
-    return {"checked_at":now.isoformat(),"configured":flags,"openrouter_calls_24h":used,
+    usage=resource.getrusage(resource.RUSAGE_SELF)
+    peak=usage.ru_maxrss/(1024*1024 if sys.platform=="darwin" else 1024)
+    return {"resources":{"peak_rss_mib":round(peak,2),"cpu_user_seconds":round(usage.ru_utime,2),"cpu_system_seconds":round(usage.ru_stime,2),"cache":cache_stats(),"scope":"current process cumulative; peak RSS is not current memory"},"checked_at":now.isoformat(),"configured":flags,"openrouter_calls_24h":used,
         "openrouter_limit":min(50,s.openrouter_requests_per_day),"data_status":await get_data_status(),"runs":runs}
 
 def report_run(run_id,attempt,result):
