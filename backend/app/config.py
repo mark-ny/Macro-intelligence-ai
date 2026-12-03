@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
+    marginpad_api_key: str = ""
     marginpad_nasdaq_symbol: str = ""
     marginpad_history_enabled: bool = True
     marginpad_derivatives_enabled: bool = True
