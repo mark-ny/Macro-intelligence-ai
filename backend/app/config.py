@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_reports_enabled: bool = False
+    nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     tickerall_enabled: bool = False
     tickerall_api_key: str = ""
@@ -56,6 +57,7 @@ class Settings(BaseSettings):
     tickerall_gold_symbol: str = ""
     tickerall_nasdaq_symbol: str = ""
     tickerall_nasdaq_research_enabled: bool = False
+    tickerall_session_calendar_json: str = ""
     tickerall_history_enabled: bool = False
     tickerall_stream_enabled: bool = False
     tickerall_live_research_enabled: bool = False

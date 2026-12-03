@@ -51,3 +51,15 @@ async def webhook(request:Request,x_telegram_bot_api_secret_token:str=Header(def
     try:update=json.loads(b"".join(chunks))
     except (ValueError,UnicodeDecodeError):raise HTTPException(400,"Invalid payload") from None
     return await handle_command(update)
+
+
+@router.post("/nasdaq-validation/refresh",dependencies=[Depends(verify_refresh_token)])
+async def nasdaq_validation_refresh():
+    from app.services import nasdaq_policy_ledger as ledger
+    return await ledger.refresh()
+
+@router.get("/admin/nasdaq-validation",dependencies=[Depends(verify_admin)])
+async def nasdaq_validation_status():
+    import asyncio
+    from app.services import nasdaq_policy_ledger as ledger
+    return await asyncio.to_thread(ledger.report)
