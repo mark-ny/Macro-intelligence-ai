@@ -45,6 +45,17 @@ jobs:
                               show("NASDAQ_CANDLES",lambda:get("/api/bot/v1/klines",{"symbol":sym,"interval":15,"limit":3}))
                               show("NASDAQ_PRICE",lambda:get("/api/bot/v1/price",{"symbol":sym}))
                               break
+          for interval in (60,240):
+              try:
+                  rows=get("/api/bot/v1/klines",{"symbol":"NAS100","interval":interval})
+                  print("NATIVE_FRAME",interval,len(rows),json.dumps(rows[:2]+rows[-2:]) if isinstance(rows,list) else str(rows)[:500])
+              except Exception as e:print("NATIVE_FRAME",interval,type(e).__name__,getattr(e,"code",None))
+          try:
+              rows=get("/api/bot/v1/klines",{"symbol":"NAS100","interval":15})
+              end=(rows[0]["time"]*1000)-1
+              older=get("/api/bot/v1/klines",{"symbol":"NAS100","interval":15,"end":end})
+              print("PAGINATION",end,len(older),older[-1]["time"] if older else None)
+          except Exception as e:print("PAGINATION",type(e).__name__,getattr(e,"code",None))
           for name in ("funding","open-interest","long-short","liquidations","clusters"):
               show(name,lambda:get("/api/v1/"+name,{"symbol":"BTC"}))
           PY
