@@ -35,6 +35,7 @@ from app.routers import (
     treasury,
     telegram,
     broker_data,
+    marginpad,
 )
 
 settings = get_settings()
@@ -82,7 +83,7 @@ async def response_security(request: Request, call_next):
     response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Frame-Options"]="DENY"
     if (request.headers.get("Authorization") or request.headers.get("X-Refresh-Token")
-            or request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin","/api/broker-data","/api/settings","/api/notifications","/api/chat"))):
+            or request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin","/api/broker-data","/api/marginpad","/api/settings","/api/notifications","/api/chat"))):
         response.headers["Cache-Control"]="no-store"
     return response
 
@@ -113,6 +114,7 @@ app.include_router(notifications.router, prefix="/api/notifications", tags=["Not
 app.include_router(performance.router, prefix="/api/performance", tags=["Performance"])
 app.include_router(settings_router.router, prefix="/api/settings", tags=["Settings"])
 app.include_router(top_down.router, prefix="/api/top-down", tags=["Top-Down Analysis"])
+app.include_router(marginpad.router, prefix="/api/marginpad", tags=["Private MarginPad research"])
 app.include_router(broker_data.router, prefix="/api/broker-data", tags=["Private broker data"])
 app.include_router(telegram.router, prefix="/api/telegram", tags=["Telegram alerts"])
 app.include_router(chat.router, prefix="/api/chat", tags=["AI Assistant"])
