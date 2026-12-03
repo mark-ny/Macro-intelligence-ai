@@ -129,6 +129,11 @@ async def refresh_alerts(asset_filter=None,require_5m=False):
     db=get_supabase();now=datetime.now(timezone.utc);sent=0;skipped={};errors={}
     for asset in (ASSET_SYMBOLS if asset_filter is None else asset_filter):
         try:
+            # The proxy Q/ICT evidence is not evidence for this price-first
+            # alert policy. Never use a different model or instrument to
+            # certify Nasdaq alerts. Keep research and lifecycle tracking.
+            if asset=="NQ":
+                skipped[asset]="outbound_withheld_exact_policy_validation_required";continue
             desk=(await get_desk(asset))["latest"]
             primary=await get_latest_decision(asset)
             daily=await get_stored_bars(asset,days_back=14)
