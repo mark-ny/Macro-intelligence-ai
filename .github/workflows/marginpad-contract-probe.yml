@@ -1,0 +1,44 @@
+name: MarginPad public contract probe
+on:
+  push:
+    branches: ["upgrade/marginpad-nasdaq-terminal"]
+    paths: [".github/workflows/marginpad-contract-probe.yml"]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          python - <<'PY'
+          import json,urllib.request,urllib.parse
+          base="https://marginpad.io"
+          def get(path,params={}):
+              with urllib.request.urlopen(urllib.request.Request(base+path+"?"+urllib.parse.urlencode(params),headers={"User-Agent":"MacroIntelligenceAI-contract-check/1.0"}),timeout=15) as r:
+                  return json.loads(r.read(2000000))
+          def show(label,f):
+              try:
+                  x=f()
+                  print(label,json.dumps(x)[:18000])
+                  return x
+              except Exception as e:print(label,type(e).__name__)
+          markets=show("MARKETS",lambda:get("/api/bot/v1/markets",{"class":"index"}))
+          show("BTC_CANDLES",lambda:get("/api/bot/v1/klines",{"symbol":"BTC","interval":15,"limit":2}))
+          if markets:
+              rows=markets if isinstance(markets,list) else markets.get("markets",markets.get("data",[]))
+              if isinstance(rows,list):
+                  for m in rows:
+                      if isinstance(m,dict) and any(k in str(m).upper() for k in ("NASDAQ","NAS100","US100","NDX")):
+                          sym=m.get("symbol")
+                          if isinstance(sym,str):
+                              show("NASDAQ_CANDLES",lambda:get("/api/bot/v1/klines",{"symbol":sym,"interval":15,"limit":3}))
+                              show("NASDAQ_PRICE",lambda:get("/api/bot/v1/price",{"symbol":sym}))
+                              break
+          for name in ("funding","open-interest","long-short","liquidations","clusters"):
+              show(name,lambda:get("/api/v1/"+name,{"symbol":"BTC"}))
+          PY
