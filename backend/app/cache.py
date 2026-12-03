@@ -58,3 +58,7 @@ def clear_cache()->None:
     global _generation
     _generation+=1
     _store.clear()
+
+
+def cache_stats():
+    return {"entries":len(_store),"max_entries":MAX_CACHE_ENTRIES,"pending":len(_pending),"max_pending":MAX_IN_FLIGHT}
