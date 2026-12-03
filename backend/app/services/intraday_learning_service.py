@@ -158,6 +158,9 @@ def fit(bars):
        "rule_holdout":simulate(bars,events,selected["rule"],split,len(bars)) if selected else None,
        "training_bars":split,"holdout_bars":len(bars)-split,"valid_feature_bars":sum(s is not None for s in data[2])})
     artifact={"q":train(data,len(bars)).tolist(),"context":bars[-CONTEXT:],"rule":selected["rule"] if selected else None,"training_hash":digest(bars),"trained_through":bars[-1]["datetime"]}
+    from app.services import proxy_signal_evidence as accuracy
+    artifact["signal_evidence_version"]=accuracy.VERSION
+    if selected:historical["signal_evidence"]=accuracy.measure(bars,events,selected["rule"],data,q,split,len(bars))
     return artifact,historical
 
 def forward(artifact,bars,frozen):
@@ -173,6 +176,10 @@ def forward(artifact,bars,frozen):
     result.update({"status":"review_required" if result["valid_steps"]>=100 and result["exposed_steps"]>=30 and result["gap_exposure_steps"]==0 and (result["candidate_mean_pct"] or 0)>max(0,result["baseline_mean_pct"] or 0) and result["candidate_drawdown_pct"]<=result["baseline_drawdown_pct"] else "no_demonstrated_edge",
                    "rule_result":simulate(data,discover(data),rule,start,len(data)) if rule else None,
                    "start":future[0]["datetime"],"end":future[-1]["datetime"],"evaluation_hash":digest(future)})
+    if rule and artifact.get("signal_evidence_version"):
+        from app.services import proxy_signal_evidence as accuracy
+        if artifact["signal_evidence_version"]!=accuracy.VERSION:raise ValueError("Unknown signal evidence version")
+        result["signal_evidence"]=accuracy.measure(data,discover(data),rule,features(data),q,start,len(data))
     return result
 
 async def refresh(asset):
