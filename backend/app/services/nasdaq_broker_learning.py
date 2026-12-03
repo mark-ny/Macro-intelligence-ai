@@ -5,7 +5,7 @@ from app.config import get_settings
 from app.services import tickerall_service as feed,gold_broker_learning as engine
 
 VERSION="broker-nasdaq-index-research-v1"
-LOCK=asyncio.Lock()
+LOCK=engine.LOCK  # serialize native training on the free backend
 
 def symbol():
     s=get_settings()
