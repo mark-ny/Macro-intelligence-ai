@@ -24,11 +24,13 @@ def symbol():
     return get_settings().tickerall_gold_symbol.strip()
 def scoped(table):
     return get_supabase().table(table)
-def read(frame,limit,after=None,ascending=False):
-    if not feed.configured() or not symbol():return []
+def read(frame,limit,after=None,ascending=False,instrument=None):
+    instrument=instrument or symbol()
+    if not feed.configured() or not instrument:return []
+    if instrument not in feed.symbols():raise ValueError("Unconfigured instrument")
     rows=[]
     for off in range(0,limit,500):
-        q=scoped("broker_candles").select("bar_start,open,high,low,close,spread").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("timeframe",frame)
+        q=scoped("broker_candles").select("bar_start,open,high,low,close,spread").eq("dataset",feed.dataset()).eq("symbol",instrument).eq("timeframe",frame)
         if after:q=q.gt("bar_start",after)
         batch=q.order("bar_start",desc=not ascending).range(off,min(off+499,limit-1)).execute().data
         rows.extend(batch)
