@@ -1,0 +1,37 @@
+name: Dependency security audit
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "23 4 * * 1"
+  push:
+    branches: [main, "upgrade/prospective-policy-ledger-release-audit"]
+    paths: [".github/workflows/dependency-security.yml", "backend/requirements.txt", "frontend/package-lock.json"]
+permissions:
+  contents: read
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  python-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Audit pinned Python dependencies
+        run: |
+          python -m pip install pip-audit==2.9.0
+          pip-audit --requirement backend/requirements.txt --no-deps --disable-pip
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Audit production JavaScript dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
