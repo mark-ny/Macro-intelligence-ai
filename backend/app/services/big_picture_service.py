@@ -19,6 +19,7 @@ Four sub-analyses, each backed by a real free source:
                                  tendencies, not a lookup table
 """
 from collections import defaultdict
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from app.cache import ttl_cache
@@ -40,6 +41,7 @@ COMMODITY_TREND_THRESHOLD_PCT = 2.0  # % change over ~3 months before calling it
 async def refresh_cpi_data(days_back: int = 900) -> dict:
     supabase = get_supabase()
     observations = await _fetch_fred_series(CPI_SERIES_ID, days_back=days_back)
+    if not observations:raise ValueError("No CPI observations")
     rows = [{"date": o["date"], "value": o["value"]} for o in observations]
     if rows:
         supabase.table("cpi_data").upsert(rows, on_conflict="date").execute()
@@ -49,6 +51,7 @@ async def refresh_cpi_data(days_back: int = 900) -> dict:
 async def refresh_commodity_index(days_back: int = 900) -> dict:
     supabase = get_supabase()
     observations = await _fetch_fred_series(COMMODITY_SERIES_ID, days_back=days_back)
+    if not observations:raise ValueError("No commodity observations")
     rows = [{"date": o["date"], "value": o["value"], "source": "FRED_" + COMMODITY_SERIES_ID} for o in observations]
     if rows:
         supabase.table("commodity_index").upsert(rows, on_conflict="date").execute()
@@ -168,7 +171,7 @@ async def compute_macro_regime() -> dict:
 # ---------------------------------------------------------------------------
 async def refresh_seasonality() -> dict:
     supabase = get_supabase()
-    rows_written = 0
+    rows = []
 
     for asset in ASSET_SYMBOLS:
         bars = await get_stored_bars(asset)  # full available history
@@ -188,19 +191,18 @@ async def refresh_seasonality() -> dict:
         for month, returns in by_month.items():
             avg_return = sum(returns) / len(returns)
             win_rate = sum(1 for r in returns if r > 0) / len(returns) * 100
-            supabase.table("seasonality_stats").upsert(
+            rows.append(
                 {
                     "asset": asset,
                     "month": month,
                     "avg_return_pct": round(avg_return, 3),
                     "win_rate_pct": round(win_rate, 1),
                     "years_sampled": len(years_by_month[month]),
-                },
-                on_conflict="asset,month",
-            ).execute()
-            rows_written += 1
-
-    return {"rows_written": rows_written}
+                }
+            )
+    if rows:
+        await asyncio.to_thread(lambda: supabase.table("seasonality_stats").upsert(rows,on_conflict="asset,month").execute())
+    return {"rows_written": len(rows)}
 
 
 # ---------------------------------------------------------------------------
