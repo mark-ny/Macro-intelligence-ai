@@ -65,3 +65,7 @@ services:
         value: "false"
       - key: TICKERALL_STREAM_ENABLED
         value: "false"
+      - key: TICKERALL_LIVE_RESEARCH_ENABLED
+        value: "false"
+      - key: TICKERALL_BROKER_ALERTS_ENABLED
+        value: "false"

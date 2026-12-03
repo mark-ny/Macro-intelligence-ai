@@ -24,6 +24,13 @@ def test_admin_and_refresh_protected():
     assert client.get("/api/broker-data/admin/stream").status_code==401
     assert client.post("/api/broker-data/admin/backfill?symbol=GOLD").status_code==401
     assert client.post("/api/broker-data/refresh").status_code==401
+    assert client.get("/api/broker-data/admin/learning").status_code==401
+    assert client.post("/api/broker-data/learning/refresh").status_code==401
+    assert client.post("/api/broker-data/admin/learning/refresh").status_code==401
+    assert client.get("/api/broker-data/admin/radar").status_code==401
+    assert client.get("/api/broker-data/admin/account").status_code==401
+    assert client.get("/api/broker-data/admin/paper").status_code==401
+    assert client.post("/api/broker-data/admin/paper/control",json={"paused":False,"expected_revision":0}).status_code==401
     result=client.get("/api/health")
     assert result.status_code==200
     assert result.headers["x-content-type-options"]=="nosniff"

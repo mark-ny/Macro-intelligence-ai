@@ -12,6 +12,8 @@ type Stream={state:string;diagnostic:string|null;quotes:Record<string,Quote>};
 type Job={symbol:string;timeframe:string;status:string;target_start:string;cursor_at:string;last_result:Record<string,unknown>};
 type Status={configured:boolean;enabled:boolean;stream_enabled:boolean;history_enabled:boolean;symbols:string[];stream:Stream;jobs:Job[]};
 type History={symbol:string;timeframe:string;bars:IctWorkspace["bars"];job:Job|null};
+type Overlays=Pick<IctWorkspace,"zones"|"targets"|"structure">;
+type RadarOverlay={current:{symbol?:string;as_of?:string;overlays?:Overlays}};
 type Discovery={account:{demo:boolean;broker:string;hot:boolean};symbols:string[];missing_symbols:string[]};
 async function request(path:string,method="GET",signal?:AbortSignal){
  const {data:{session}}=await createClient().auth.getSession();
@@ -25,6 +27,7 @@ export default function BrokerTerminal(){
  const [symbol,setSymbol]=useState(""),[frame,setFrame]=useState<Frame>("M15"),[history,setHistory]=useState<History|null>(null);
  const [discovery,setDiscovery]=useState<Discovery|null>(null),[search,setSearch]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
  const [streamError,setStreamError]=useState(false);
+ const [overlay,setOverlay]=useState<RadarOverlay["current"]|null>(null);
  const refreshStatus=useCallback(async()=>{const s:Status=await (await request("status")).json();setStatus(s);setSymbol(v=>s.symbols.includes(v)?v:s.symbols[0]??"");},[]);
  useEffect(()=>{
    const controller=new AbortController();
@@ -40,6 +43,13 @@ export default function BrokerTerminal(){
      });
    return()=>controller.abort();
  },[]);
+ useEffect(()=>{
+   if(!status?.configured)return;
+   const controller=new AbortController();
+   const load=()=>request("radar","GET",controller.signal).then(r=>r.json()).then((v:RadarOverlay)=>{if(!controller.signal.aborted)setOverlay(v.current)}).catch(()=>{if(!controller.signal.aborted)setOverlay(null)});
+   void load();const timer=setInterval(load,30000);
+   return()=>{controller.abort();clearInterval(timer)};
+ },[status?.configured]);
  const selected=symbol?new URLSearchParams({symbol,timeframe:frame}).toString():"";
  useEffect(()=>{if(!selected||!status?.configured)return;const ctl=new AbortController();
    const load=async()=>{try{const h=await (await request("candles?"+selected,"GET",ctl.signal)).json();if(!ctl.signal.aborted)setHistory(h)}catch(e){if(!ctl.signal.aborted)setNotice(e instanceof Error?e.message:"Stored candles unavailable")}};
@@ -84,17 +94,18 @@ export default function BrokerTerminal(){
  }
  const current=history?.symbol===symbol&&history?.timeframe===frame?history:null;
  const quote=!streamError&&stream?.state==="subscribed"?stream.quotes[symbol]:undefined;
- const chart:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">={asset:symbol,bars:current?.bars??[],zones:[],targets:[],structure:[]};
+ const chartOverlays=frame==="M15"&&overlay?.symbol===symbol?overlay.overlays:undefined;
+ const chart:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">={asset:symbol,bars:current?.bars??[],zones:chartOverlays?.zones??[],targets:chartOverlays?.targets??[],structure:chartOverlays?.structure??[]};
  const fmt=(v:number|undefined)=>v===undefined?"—":v.toLocaleString(undefined,{maximumFractionDigits:8});
  const btn="rounded border border-border bg-bg px-3 py-2 text-xs hover:border-gold disabled:opacity-40";
  return <div className="space-y-4">
- <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs uppercase tracking-widest text-gold">Private / TickerAll / MT5 demo</p><h1 className="text-2xl font-semibold">Broker market terminal</h1><p className="mt-1 text-xs text-muted">Native broker instruments · Read-only · Isolated from QQQ and existing Gold research.</p></div><Link href="/" className={btn}>← Institutional terminal</Link></header>
+ <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs uppercase tracking-widest text-gold">Private / TickerAll / MT5 demo</p><h1 className="text-2xl font-semibold">Broker market terminal</h1><p className="mt-1 text-xs text-muted">Gold-only MT5 feed · Read-only · Nasdaq remains on its existing feed.</p></div><div className="flex gap-2"><Link href="/gold-lab" className={btn}>Gold AI & demo lab</Link><Link href="/" className={btn}>← Institutional terminal</Link></div></header>
  <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Connection and instrument mapping</h2><p className="mt-2 text-xs text-muted">Connect your MT5 demo through TickerAll, then configure the read-only key and account ID in Render. Reconnect a cooled broker session in TickerAll. No broker password is stored here.</p><p className="mt-2 text-sm">{status?.configured?"Credentials configured (not proof of connectivity)":status?.enabled?"Configuration incomplete":"Integration disabled or unavailable"} · stream {status?.stream_enabled?"enabled":"off"} · scheduled history {status?.history_enabled?"enabled":"off"}</p><div className="mt-3 flex gap-2"><button className={btn} disabled={busy||!status?.configured} onClick={()=>void action("discover")}>Test connection & discover symbols</button><button className={btn} disabled={busy} onClick={()=>void refreshStatus().catch(e=>setNotice(e.message))}>Refresh status</button></div><p role="status" className="mt-2 text-xs text-muted">{notice}</p>
- {discovery&&<div className="mt-3 rounded border border-border p-3"><p className="text-xs text-positive">Verified demo account · {discovery.symbols.length} symbols</p>{!!discovery.missing_symbols.length&&<p className="text-xs text-negative">Not on broker: {discovery.missing_symbols.join(", ")}</p>}<input aria-label="Filter broker symbols" placeholder="Search native symbols e.g. GOLD, NAS" value={search} onChange={e=>setSearch(e.target.value)} className="mt-2 w-full rounded border border-border bg-bg px-3 py-2 text-sm"/><div className="mt-2 max-h-40 overflow-auto font-mono text-xs">{discovery.symbols.filter(s=>s.toLowerCase().includes(search.toLowerCase())).slice(0,200).join(" · ")||"No matches"}</div><p className="mt-2 text-xs text-muted">Use exact broker names in TICKERALL_GOLD_SYMBOL and TICKERALL_NASDAQ_SYMBOL. Contract specifications and instrument type must be verified separately with the broker.</p></div>}
+ {discovery&&<div className="mt-3 rounded border border-border p-3"><p className="text-xs text-positive">Verified demo account · {discovery.symbols.length} symbols</p>{!!discovery.missing_symbols.length&&<p className="text-xs text-negative">Not on broker: {discovery.missing_symbols.join(", ")}</p>}<input aria-label="Filter broker symbols" placeholder="Search native Gold symbols e.g. XAUUSDm, GOLD" value={search} onChange={e=>setSearch(e.target.value)} className="mt-2 w-full rounded border border-border bg-bg px-3 py-2 text-sm"/><div className="mt-2 max-h-40 overflow-auto font-mono text-xs">{discovery.symbols.filter(s=>s.toLowerCase().includes(search.toLowerCase())).slice(0,200).join(" · ")||"No matches"}</div><p className="mt-2 text-xs text-muted">Use the exact Gold broker name in TICKERALL_GOLD_SYMBOL. Nasdaq mapping is intentionally not used. Contract specifications and instrument type must be verified separately with the broker.</p></div>}
  </section>
  <section className="rounded-xl border border-border bg-panel p-4"><div className="flex flex-wrap items-center gap-2"><select aria-label="Broker instrument" value={symbol} disabled={busy} onChange={e=>setSymbol(e.target.value)} className={btn}><option value="">Select configured symbol</option>{status?.symbols.map(s=><option key={s} value={s}>{s}</option>)}</select>{frames.map(f=><button key={f} className={btn+(frame===f?" text-gold border-gold":"")} disabled={busy} onClick={()=>setFrame(f)}>{f}</button>)}</div>
  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{[["Bid",fmt(quote?.bid)],["Ask",fmt(quote?.ask)],["Spread (price units)",fmt(quote?.spread)],["Stream",streamError?"Reconnecting":quote?.fresh?"Fresh quote":stream?.state??"Unavailable"]].map(([label,value])=><div key={label} className="rounded border border-border bg-bg p-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 font-mono text-sm">{value}</p></div>)}</div><p className="mt-2 text-xs text-muted">Quote time: {quote?.timestamp??"—"} · {quote&&!quote.fresh?"Stale; not executable":stream?.diagnostic??"Bid/ask observations, not orders."}</p>
- <div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} liveQuote={quote?.fresh?quote.bid:null}/></div><p className="mt-2 text-xs text-muted">Live bid line is separate from broker-confirmed completed historical bars. No synthetic candle is saved or used for training. Daily and longer candles have a conservative completion buffer.</p>
+ <div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} liveQuote={quote?.fresh?quote.bid:null}/></div><p className="mt-2 text-xs text-muted">M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid line is separate from broker-confirmed completed historical bars. No synthetic candle is saved or used for training. Daily and longer candles have a conservative completion buffer.</p>
  <div className="mt-3 flex flex-wrap gap-2"><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("recent")}>Sync recent candles</button><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("backfill")}>Download next history window</button></div>
  <p className="mt-2 text-xs text-muted">{current?.bars.length??0} recent completed bars displayed · History cursor {current?.job?.cursor_at??"not started"} · {current?.job?.status??"pending setup"}</p></section>
  <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Backfills are bounded and resumable; partial windows do not advance the cursor. This release does not retrain AI on broker data.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
