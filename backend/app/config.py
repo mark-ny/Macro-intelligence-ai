@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     telegram_reports_enabled: bool = False
     telegram_webhook_secret: str = ""
+    tickerall_enabled: bool = False
+    tickerall_api_key: str = ""
+    tickerall_account_id: str = ""
+    tickerall_gold_symbol: str = ""
+    tickerall_nasdaq_symbol: str = ""
+    tickerall_history_enabled: bool = False
+    tickerall_stream_enabled: bool = False
     fast_scan_enabled: bool = False
     fast_scan_5m_enabled: bool = False
 

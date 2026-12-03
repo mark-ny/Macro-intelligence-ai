@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     region: oregon
-    buildCommand: "pip install --require-hashes -r requirements.lock"
+    buildCommand: "pip install --require-hashes -r requirements.txt"
     startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
     healthCheckPath: /api/health
     envVars:
@@ -49,4 +49,19 @@ services:
       - key: FAST_SCAN_ENABLED
         value: "false"
       - key: FAST_SCAN_5M_ENABLED
+        value: "false"
+
+      - key: TICKERALL_ENABLED
+        value: "false"
+      - key: TICKERALL_API_KEY
+        sync: false
+      - key: TICKERALL_ACCOUNT_ID
+        sync: false
+      - key: TICKERALL_GOLD_SYMBOL
+        sync: false
+      - key: TICKERALL_NASDAQ_SYMBOL
+        sync: false
+      - key: TICKERALL_HISTORY_ENABLED
+        value: "false"
+      - key: TICKERALL_STREAM_ENABLED
         value: "false"

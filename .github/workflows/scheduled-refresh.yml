@@ -116,6 +116,7 @@ jobs:
           for module in lab/strategies lab/academy/XAUUSD lab/academy/NQ lab/continuous-learning/XAUUSD lab/continuous-learning/NQ lab/intraday-learning/XAUUSD lab/intraday-learning/NQ; do
             refresh "$module" || failed=1
           done
+          refresh broker-data || failed=1
           exit "$failed"
       - name: Record refresh result
         if: always()
