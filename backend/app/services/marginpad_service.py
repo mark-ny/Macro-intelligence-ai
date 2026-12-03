@@ -12,7 +12,7 @@ from app.services import tickerall_service as native
 BASE="https://marginpad.io"
 FRAMES={"M1":1,"M5":5,"M15":15,"M30":30,"H1":60,"H4":240,"D1":1440}
 LEARNING=("M15","H1","H4")
-SYMBOLS=("NAS100","US100","XYZ:XYZ100")
+SYMBOLS=("NAS100",)  # documented Nasdaq 100 index simulator; never auto-map aliases
 LOCK=asyncio.Lock()
 RATE_LOCK=asyncio.Lock()
 HITS=deque()
@@ -35,7 +35,7 @@ async def get(path,params=None):
             HITS.append(t)
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=5),follow_redirects=False) as client:
-                async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json"}) as r:
+                async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json",**({"X-API-Key":get_settings().marginpad_api_key} if get_settings().marginpad_api_key else {})}) as r:
                     if r.status_code>=500 and attempt==0:continue
                     if r.status_code!=200:raise MarginError("HTTPStatus"+str(r.status_code))
                     body=bytearray()
@@ -58,7 +58,7 @@ def number(v):
 def normalize(payload,frame,as_of,end=None):
     # Live contract probe observed Unix seconds and OHLC object arrays.
     if isinstance(payload,dict) and payload.get("ok") is True:payload=payload.get("data")
-    if not isinstance(payload,list) or len(payload)>1000:raise MarginError("InvalidCandleShape")
+    if not isinstance(payload,list) or len(payload)>2000:raise MarginError("InvalidCandleShape")
     found={};delta=timedelta(minutes=FRAMES[frame])
     for r in payload:
         t=number(r["time"])
@@ -82,8 +82,12 @@ async def discover():
 
 async def verify():
     if not enabled():raise MarginError("ConfigurationRequired")
-    catalog=await discover()
-    if symbol() not in {x["symbol"] for x in catalog}:raise MarginError("IndexIdentityNotVerified")
+    # NAS100 is explicitly documented as Nasdaq 100 in the index simulator.
+    # The public catalog returned 401 in the live probe; a key is optional
+    # for historical research, but identity is not independently verified.
+    if get_settings().marginpad_api_key:
+        catalog=await discover()
+        if symbol() not in {x["symbol"] for x in catalog}:raise MarginError("IndexIdentityNotVerified")
     return True
 
 def rows(frame,limit=600,after=None,ascending=False):
@@ -125,12 +129,11 @@ async def collect(frame,mode="recent"):
 
 def status():
     if not enabled():return {"state":"disabled_or_mapping_required","symbol":symbol() or None,"counts":{}}
-    counts={f:scoped("broker_candles","bar_start").eq("timeframe",f).limit(1).execute().data for f in LEARNING}
     coverage={}
     for f in LEARNING:
         b=rows(f,2400 if f=="M15" else 600)
         coverage[f]={"loaded":len(b),"latest":b[-1]["datetime"] if b else None,"age_seconds":max(0,(now()-native.parse(b[-1]["datetime"])-timedelta(minutes=FRAMES[f])).total_seconds()) if b else None}
-    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False}
+    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
 
 async def scheduled():
     if not enabled() or not get_settings().marginpad_history_enabled:return {"state":"disabled","asset_errors":{}}
