@@ -70,3 +70,43 @@ def test_private_marginpad_routes_and_refresh_auth():
         assert r.status_code==401 and r.headers["cache-control"]=="no-store"
     for path in ("refresh","learning/refresh","derivatives/refresh","validation/refresh","admin/collect"):
         assert c.post("/api/marginpad/"+path).status_code==401
+
+
+@pytest.mark.asyncio
+async def test_missing_higher_frame_bootstraps_without_waiting(monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(mp,"get_settings",lambda:SimpleNamespace(marginpad_enabled=True,marginpad_nasdaq_symbol="NAS100",marginpad_history_enabled=True))
+    # Even hourly slot normally refreshes H1 only.
+    monkeypatch.setattr(mp,"now",lambda:datetime(2026,1,5,16,tzinfo=timezone.utc))
+    monkeypatch.setattr(mp,"missing_learning_frames",lambda:["H4"])
+    collect=AsyncMock(return_value={"state":"stored","count":12})
+    monkeypatch.setattr(mp,"collect",collect)
+    result=await mp.scheduled()
+    assert result["state"]=="updated"
+    assert {call.args for call in collect.await_args_list}=={("M15","recent"),("H1","recent"),("H4","recent")}
+
+@pytest.mark.asyncio
+async def test_invalid_optional_key_does_not_block_public_history(monkeypatch):
+    from unittest.mock import AsyncMock
+    settings=SimpleNamespace(marginpad_enabled=True,marginpad_nasdaq_symbol="NAS100",marginpad_api_key="private-test-value",
+        marginpad_history_enabled=True,marginpad_derivatives_enabled=True,marginpad_requests_per_minute=12,
+        tickerall_nasdaq_research_enabled=False,nasdaq_validated_alerts_enabled=False)
+    monkeypatch.setattr(mp,"get_settings",lambda:settings)
+    discover=AsyncMock(side_effect=mp.MarginError("HTTPStatus401"))
+    monkeypatch.setattr(mp,"discover",discover)
+    assert await mp.verify()
+    discover.assert_not_awaited()
+    monkeypatch.setattr(mp,"quote",AsyncMock(return_value={"state":"unavailable","price":None,"diagnostic":"QuoteConflict409"}))
+    monkeypatch.setattr(mp,"rows",lambda *a:[{"datetime":T.isoformat(),"close":100}])
+    r=await mp.connection_check()
+    assert r["api_key_configured"] and r["catalogue"]=="HTTPStatus401"
+    assert r["last_completed_reference"]["live"] is False and r["quote"]["price"] is None
+    assert "private-test-value" not in str(r)
+
+def test_readiness_routes_require_authorization():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c=TestClient(app)
+    for path,method in [("/api/marginpad/admin/connection",c.get),("/api/marginpad/readiness/refresh",c.post)]:
+        r=method(path)
+        assert r.status_code==401 and r.headers["cache-control"]=="no-store"
