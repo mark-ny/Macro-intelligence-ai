@@ -25,7 +25,7 @@ def configured():
     return s.tickerall_enabled and bool(s.tickerall_api_key) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}",s.tickerall_account_id))
 def symbols():
     s=get_settings();vals=[s.tickerall_gold_symbol.strip()] if s.tickerall_gold_symbol.strip() else []
-    if s.tickerall_nasdaq_research_enabled and s.tickerall_nasdaq_symbol.strip():vals.append(s.tickerall_nasdaq_symbol.strip())
+    if not getattr(s,"marginpad_enabled",False) and s.tickerall_nasdaq_research_enabled and s.tickerall_nasdaq_symbol.strip():vals.append(s.tickerall_nasdaq_symbol.strip())
     if any(len(x)>80 or not x.isprintable() for x in vals) or len(set(vals))!=len(vals):raise FeedError("InvalidSymbolMapping")
     return vals
 def dataset():return sha256(("tickerall:mt5:"+get_settings().tickerall_account_id).encode()).hexdigest()

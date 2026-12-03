@@ -69,3 +69,16 @@ services:
         value: "false"
       - key: TICKERALL_BROKER_ALERTS_ENABLED
         value: "false"
+
+      - key: MARGINPAD_ENABLED
+        value: "false"
+      - key: MARGINPAD_NASDAQ_SYMBOL
+        value: NAS100
+      - key: MARGINPAD_API_KEY
+        sync: false
+      - key: MARGINPAD_HISTORY_ENABLED
+        value: "true"
+      - key: MARGINPAD_DERIVATIVES_ENABLED
+        value: "true"
+      - key: MARGINPAD_REQUESTS_PER_MINUTE
+        value: "12"

@@ -10,7 +10,7 @@ LOCK=engine.LOCK  # serialize native training on the free backend
 def symbol():
     s=get_settings()
     value=s.tickerall_nasdaq_symbol.strip()
-    return value if s.tickerall_nasdaq_research_enabled and value and value!=s.tickerall_gold_symbol.strip() else ""
+    return value if not getattr(s,"marginpad_enabled",False) and s.tickerall_nasdaq_research_enabled and value and value!=s.tickerall_gold_symbol.strip() else ""
 
 def cohorts(instrument,fields="*"):
     return engine.scoped("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",instrument).eq("version",VERSION).order("observation_date",desc=True)

@@ -2,7 +2,7 @@
   {
     "id": "terminal",
     "label": "Trading Terminal",
-    "description": "Market charts and private MT5 Gold feed.",
+    "description": "Independent Gold TickerAll and Nasdaq MarginPad research terminals, plus market overview.",
     "href": "/",
     "section": "workspace",
     "tabs": [
@@ -15,7 +15,12 @@
       },
       {
         "href": "/broker-terminal",
-        "label": "MT5 Gold",
+        "label": "Gold · TickerAll",
+        "restricted": true
+      },
+      {
+        "href": "/nasdaq-terminal",
+        "label": "Nasdaq · MarginPad",
         "restricted": true
       }
     ]
