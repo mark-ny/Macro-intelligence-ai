@@ -26,8 +26,14 @@ jobs:
                   x=f()
                   print(label,json.dumps(x)[:18000])
                   return x
-              except Exception as e:print(label,type(e).__name__)
-          markets=show("MARKETS",lambda:get("/api/bot/v1/markets",{"class":"index"}))
+              except Exception as e:print(label,type(e).__name__,getattr(e,"code",None))
+          markets=show("MARKETS",lambda:get("/api/bot/v1/markets"))
+          for sym in ("NAS100","US100","XYZ:XYZ100"):
+              show("PRICE_"+sym,lambda:get("/api/bot/v1/price",{"symbol":sym}))
+              try:
+                  rows=get("/api/bot/v1/klines",{"symbol":sym,"interval":15})
+                  print("CANDLE_"+sym, len(rows), json.dumps(rows[:1]+rows[-1:]) if isinstance(rows,list) else str(rows)[:500])
+              except Exception as e:print("CANDLE_"+sym,type(e).__name__,getattr(e,"code",None))
           show("BTC_CANDLES",lambda:get("/api/bot/v1/klines",{"symbol":"BTC","interval":15,"limit":2}))
           if markets:
               rows=markets if isinstance(markets,list) else markets.get("markets",markets.get("data",[]))
