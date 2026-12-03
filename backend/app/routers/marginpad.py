@@ -51,3 +51,6 @@ async def scheduled_validation():return await validation.refresh()
 async def comparison_status():
     from app.services import marginpad_comparison as comparison
     return await asyncio.to_thread(comparison.compare)
+
+@router.get("/admin/quote",dependencies=[Depends(verify_admin)])
+async def quote():return await mp.quote()
