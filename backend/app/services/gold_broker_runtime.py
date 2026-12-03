@@ -26,12 +26,12 @@ async def notify(candidate=None,event=None):
     if not (s.tickerall_broker_alerts_enabled and on and valid_config(token,chat)):return
     fingerprint=destination_hash(token,chat)[:16];scope=feed.dataset()[:12]
     if candidate:
-        if feed.now()>=feed.parse(candidate["expires_at"]):return
+        if feed.now()>=feed.parse(candidate["expires_at"]) or not candidate.get("accuracy_gate"):return
         key="broker-gold:v1:"+scope+":"+paper.setup_key(candidate)+":"+fingerprint
         body=(f"MT5 GOLD | EXPERIMENTAL RESEARCH\n{learning.symbol()} · {candidate['direction'].upper()} · {candidate['model']}\n"
               f"Observed bid/ask: {candidate['bid']:.3f} / {candidate['ask']:.3f}\nReference {candidate['entry']:.3f} | SL {candidate['stop']:.3f} | TP {candidate['target']:.3f}\n"
               f"Estimated net R:R {candidate['net_rr']:.2f} · quote {candidate['quote_at']}\n"
-              "Unvalidated experimental setup. Not an executed order. Verify current price and risk.")
+              "Model-specific paper evidence passed the research gate; no guaranteed accuracy or actual fill. Verify current price and risk.")
         payload={"kind":"broker_gold_research","symbol":learning.symbol(),"candidate":candidate}
     else:
         eid,kind,p=event
@@ -71,7 +71,7 @@ async def paper_loop():
             if candidate:
                 candidate["expires_at"]=min(candidate["expires_at"],candidates[0]["expires_at"])
             event=await asyncio.to_thread(paper.tick,quote,candidate)
-            if candidate:await notify(candidate=candidate)
+            if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id"):await notify(candidate=candidate)
             if event:await notify(event=event)
         except asyncio.CancelledError:raise
         except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
