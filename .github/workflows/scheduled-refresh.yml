@@ -72,6 +72,26 @@ jobs:
               data = json.load(f)
           if not isinstance(data, dict):
               sys.exit("Unexpected response format for " + sys.argv[1])
+          if sys.argv[1] in ("top-down","marginpad","marginpad/learning","marginpad/derivatives","marginpad/readiness"):
+              # Allow only enumerated diagnostic fields, never keys, tokens or raw error text.
+              import re
+              def safe(v):
+                  return isinstance(v, (bool,int,float)) or v is None or isinstance(v,str) and re.fullmatch(r"[A-Za-z0-9_:+. -]{1,100}",v) is not None
+              def show(label,v):
+                  if safe(v):print(f"{label}: {v}")
+              show("state",data.get("state"))
+              for key in ("valid_features","holdout_valid_steps"):show(key,data.get(key))
+              for key,v in data.get("connection",{}).items():
+                  if key in ("enabled","symbol","api_key_configured","history_enabled","derivatives_enabled","requests_per_minute","tickerall_nasdaq_enabled","legacy_qqq_alerts_enabled","catalogue"):show(key,v)
+              q=data.get("connection",{}).get("quote",{})
+              show("quote_state",q.get("state"));show("quote_diagnostic",q.get("diagnostic"))
+              for frame,v in data.get("coverage",{}).items():
+                  if frame in ("M15","H1","H4"):show(frame+"_loaded",v.get("loaded"))
+              show("learning_cohorts",data.get("learning",{}).get("cohorts"))
+              audit=data.get("learning",{}).get("audit",data.get("audit",{}))
+              for key in ("incumbent_nonzero_weights","replay_nonzero_weights","replay_training_updates","trained_bars"):show(key,audit.get(key))
+              for key,v in data.get("collection",{}).get("fields",{}).items():
+                  if key in ("funding","open-interest","long-short","liquidations","clusters"):show(key,v)
           if failed(data):
               # Print only validated short identifier keys and exception class names.
               # Never print arbitrary upstream response text or URLs.
@@ -126,6 +146,7 @@ jobs:
             refresh marginpad/validation || failed=1
           else failed=1; fi
           refresh marginpad/derivatives || failed=1
+          refresh marginpad/readiness || failed=1
           exit "$failed"
       - name: Record refresh result
         if: always()
