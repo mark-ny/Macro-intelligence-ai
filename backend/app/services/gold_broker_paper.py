@@ -99,6 +99,8 @@ def advance(state,paused,quote,candidate,now):
         if policy_id in s.get("retired_validation_policies",[]) or (stats and stats["policy_id"]!=policy_id):return s,paused,None
         if not stats:s["validation"]=validation.empty(policy_id)
         active["policy_id"]=policy_id
+        if candidate.get("entry_regime"):active["entry_regime"]=candidate["entry_regime"]
+        if candidate.get("feedback_evidence"):active["feedback_evidence"]=candidate["feedback_evidence"]
         active["accuracy_gate"]=validation.evidence(s["validation"])["alert_eligible"]
     s["active"]=active;s["last_setup"]=sid
     return s,paused,(sid+":opened","opened",active)

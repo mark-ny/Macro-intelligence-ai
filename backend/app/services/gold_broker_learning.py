@@ -254,6 +254,12 @@ async def refresh():
                 audit["incumbent_weights_changed"]=audit["incumbent_weight_hash"]!=digest(previous["q"])
                 prior_replay=previous.get("experience_replay")
                 audit["replay_weights_changed"]=audit["replay_weight_hash"]!=digest(prior_replay["q"]) if prior_replay else None
+            from app.services import gold_paper_feedback as feedback
+            cutoff=feed.now()
+            learned=await asyncio.to_thread(feedback.load,symbol(),cutoff)
+            artifact["paper_feedback"]=learned
+            historical["paper_feedback"]={k:v for k,v in learned.items() if k!="buckets"}
+            historical["paper_feedback"]["context_count"]=len(learned["buckets"])
             row={"dataset":feed.dataset(),"symbol":symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":historical}
             await asyncio.to_thread(lambda:scoped("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             return {"state":"frozen","asset_errors":{}}

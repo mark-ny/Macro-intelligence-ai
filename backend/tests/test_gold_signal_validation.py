@@ -30,7 +30,7 @@ def test_80_percent_observed_is_not_enough_and_unknown_counts():
 
 def test_frozen_q_vote_can_abstain_even_with_technical_candidate():
     state=(2,2,2,0);features=(None,None,[state],[1])
-    p={"side":1};q=np.zeros(SHAPE)
+    p={"side":1,"model":"turtle_soup"};q=np.zeros(SHAPE)
     selected,e=v.qualify_model([p],features,{},(POLICY,q))
     assert not selected and not e["alert_eligible"]
     q[state+(1,2)]=1
@@ -57,3 +57,14 @@ def test_rotation_admin_only():
     from fastapi.testclient import TestClient
     from app.main import app
     assert TestClient(app).post("/api/broker-data/admin/validation/rotate",json={"expected_revision":0}).status_code==401
+
+def test_recent_deterioration_blocks_even_strong_lifetime_evidence():
+    s=v.empty(POLICY)
+    for i in range(200):s=v.record(s,"closed",outcome(i))
+    assert v.evidence(s)["alert_eligible"]
+    for i in range(200,208):s=v.record(s,"closed",outcome(i,"stop",-10))
+    result=v.evidence(s)
+    assert result["observed_win_rate"]>.95
+    assert result["wilson_lower"]>.8
+    assert not result["alert_eligible"]
+    assert result["drift_state"]=="recent_performance_below_gate"
