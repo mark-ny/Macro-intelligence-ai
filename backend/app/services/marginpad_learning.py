@@ -1,6 +1,7 @@
 """Independent MarginPad NAS100 academy: native-frame Q learning and frozen evaluation."""
 import asyncio
 from datetime import timedelta
+from bisect import bisect_right
 import numpy as np
 from app.database import get_supabase
 from app.services import marginpad_service as mp,gold_broker_learning as engine
@@ -11,13 +12,34 @@ from app.services.tickerall_service import parse
 VERSION="marginpad-nas100-native-q-v1"
 def cohorts(fields="*"):return mp.scoped("broker_learning_cohorts",fields).eq("version",VERSION).order("observation_date",desc=True)
 def load():return {f:mp.rows(f,n) for f,n in (("M15",2400),("H1",1500),("H4",600))}
+def features(frames):
+    # NAS100 cash-session reference is not a 24h futures series. Allow
+    # higher-frame lookback across sessions, never fabricate intermediate
+    # bars, require recent completed higher frames and 20 consecutive M15s.
+    bars=frames["M15"];hours=frames["H1"];four=frames["H4"]
+    stamps=[parse(b["datetime"]) for b in bars]
+    prices=np.asarray([b["close"] for b in bars],dtype=float)
+    ends=[[parse(x["datetime"])+timedelta(minutes=minutes) for x in group] for group,minutes in ((hours,60),(four,240))]
+    states=[];gates=[]
+    for i,t in enumerate(stamps):
+        end=t+timedelta(minutes=15);h,k=[bisect_right(e,end)-1 for e in ends]
+        valid=i>=20 and h>=3 and k>=3 and all(b-a==timedelta(minutes=15) for a,b in zip(stamps[i-20:i],stamps[i-19:i+1]))
+        if valid:
+            valid=(end-ends[0][h]<timedelta(hours=2) and end-ends[1][k]<timedelta(hours=18)
+                and ends[0][h]-ends[0][h-3]<=timedelta(days=4) and ends[1][k]-ends[1][k-3]<=timedelta(days=10))
+        if not valid:states.append(None);gates.append(0);continue
+        a=engine.bucket(prices[i],prices[i-8],.001);b=engine.bucket(hours[h]["close"],hours[h-3]["close"],.002);c=engine.bucket(four[k]["close"],four[k-3]["close"],.003)
+        vol=int(float(np.std(np.diff(np.log(prices[i-20:i+1]))))>=.001)
+        states.append((a,b,c,vol));gates.append(a-1 if a==b==c else 0)
+    return prices,stamps,states,gates
+
 def forward(artifact,frozen):
     merged={f:ctx+mp.rows(f,1200,ctx[-1]["datetime"],True) for f,ctx in artifact["context"].items() if ctx}
     if set(merged)!=set(mp.LEARNING):return None
     bars=merged["M15"];start=next((i for i,b in enumerate(bars) if parse(b["datetime"])>parse(frozen)),len(bars))
     if len(bars)-start<engine.FUTURE:return None
     end=start+engine.FUTURE;merged["M15"]=bars[:end]
-    d=engine.features(merged);q=np.asarray(artifact["q"],dtype=float)
+    d=features(merged);q=np.asarray(artifact["q"],dtype=float)
     if q.shape!=SHAPE or not np.isfinite(q).all():raise ValueError("Invalid frozen policy")
     result=engine.evaluate(d,bars[:end],q,start,end)
     rule=artifact.get("rule")
@@ -47,7 +69,7 @@ async def refresh():
                 if out is None:return {"state":"collecting_forward","asset_errors":{}}
                 await asyncio.to_thread(lambda:get_supabase().table("broker_learning_cohorts").update({"forward":out,"evaluated_at":mp.now().isoformat()}).eq("id",latest["id"]).eq("dataset",mp.dataset()).eq("symbol",mp.symbol()).eq("version",VERSION).is_("evaluated_at","null").execute())
             if latest and (sum(parse(b["datetime"])>parse(latest["artifact"]["trained_through"]) for b in bars)<engine.RETRAIN or latest["observation_date"]==bars[-1]["datetime"][:10]):return {"state":"awaiting_new_bars","asset_errors":{}}
-            artifact,historical=await asyncio.to_thread(engine.fit,frames)
+            artifact,historical=await asyncio.to_thread(engine.fit,frames,features)
             if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","asset_errors":{}}
             artifact["provider"]="marginpad";artifact["instrument"]=mp.symbol()
             await asyncio.to_thread(lambda:get_supabase().table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":mp.now().isoformat(),"artifact":artifact,"historical":historical},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
@@ -57,4 +79,4 @@ async def refresh():
 def report():
     if not mp.enabled():return {"state":"disabled","history":[]}
     rows=cohorts("id,observation_date,frozen_at,historical,forward").limit(3).execute().data
-    return {"state":"research_only","history":rows,"minimum_m15":1200,"automatic_promotion":False,"methodology":"Separate NAS100 provider dataset and frozen Q/replay policies. Cost approximation, no broker fills. 320-bar forward screen cannot establish long-duration 80% accuracy."}
+    return {"state":"research_only","history":rows,"minimum_m15":1200,"automatic_promotion":False,"methodology":"Separate NAS100 cash-session reference; causal completed higher-frame lookback may span sessions. M15 contiguous warmup; no fabricated session bars. Frozen Q/replay policies. Cost approximation, no broker fills. 320-bar forward screen cannot establish long-duration 80% accuracy."}
