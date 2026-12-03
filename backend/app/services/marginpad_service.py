@@ -112,6 +112,11 @@ async def collect(frame,mode="recent"):
         params={"symbol":symbol(),"interval":FRAMES[frame]}
         end=None
         if mode=="backfill":
+            def boundary():
+                j=scoped("broker_history_jobs","status,cursor_at").eq("timeframe",frame).limit(1).execute().data
+                return j[0] if j else None
+            job=await asyncio.to_thread(boundary)
+            if job and job["status"]=="floor":return {"state":"observed_history_floor","count":0}
             old=await asyncio.to_thread(rows,frame,1,None,True)
             if old:end=native.parse(old[0]["datetime"])-timedelta(milliseconds=1)
         elif mode=="repair":
@@ -121,7 +126,10 @@ async def collect(frame,mode="recent"):
             a,b=gaps[0];end=b
         if end:params["end"]=int(end.timestamp()*1000)
         bars=normalize(await get("/api/bot/v1/klines",params),frame,now(),end)
-        if not bars:return {"state":"empty_or_floor","count":0}
+        if not bars:
+            if mode=="backfill" and end:
+                t=now();await asyncio.to_thread(lambda:get_supabase().table("broker_history_jobs").upsert({"dataset":dataset(),"symbol":symbol(),"timeframe":frame,"target_start":(t-timedelta(days=730)).isoformat(),"anchor_at":t.isoformat(),"cursor_at":end.isoformat(),"status":"floor","last_result":{"reason":"empty_page_not_proof_of_entire_archive"}},on_conflict="dataset,symbol,timeframe").execute())
+            return {"state":"empty_or_floor","count":0}
         if mode=="repair":
             bars=[r for r in bars if a<=native.parse(r["bar_start"])<=b]
         await asyncio.to_thread(store,frame,bars)
@@ -138,6 +146,12 @@ def status():
 async def scheduled():
     if not enabled() or not get_settings().marginpad_history_enabled:return {"state":"disabled","asset_errors":{}}
     slot=int(now().timestamp())//3600
-    frame=LEARNING[(slot//2)%3];mode="recent" if slot%2==0 else "backfill"
-    try:return {**await collect(frame,mode),"asset_errors":{}}
-    except Exception as exc:return {"state":"blocked","asset_errors":{"marginpad":str(exc) if isinstance(exc,MarginError) else type(exc).__name__}}
+    results={};errors={}
+    # Refresh M15 every hour; alternate higher frames. Backfill only in
+    # designated slots so historical pages cannot crowd out live observations.
+    plan=[("M15","recent"),("H1" if slot%2==0 else "H4","recent")]
+    if slot%8==3:plan.append((LEARNING[(slot//8)%3],"backfill"))
+    for frame,mode in plan:
+        try:results[frame+"_"+mode]=await collect(frame,mode)
+        except Exception as exc:errors[frame+"_"+mode]=str(exc) if isinstance(exc,MarginError) else type(exc).__name__
+    return {"state":"partial" if errors else "updated","results":results,"asset_errors":errors}
