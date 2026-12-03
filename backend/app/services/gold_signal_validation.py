@@ -60,7 +60,7 @@ def evidence(stats):
     cal=stats.get("calibration",{}) if stats else {}
     cn=cal.get("n",0)
     calibration={"samples":cn,"brier":cal.get("brier_sum",0)/cn if cn else None,"bins":[{"bin":int(k),"n":b["n"],"mean_score":b["predicted_sum"]/b["n"],"observed":b["wins"]/b["n"]} for k,b in sorted(cal.get("bins",{}).items())]}
-    specialist_policy=bool(stats and ":specialist-v1" in stats["policy_id"])
+    specialist_policy=bool(stats and stats["policy_id"].endswith("-specialist-v1"))
     calibration_ok=not specialist_policy or (cn>=MIN_OUTCOMES and calibration["brier"]<.25)
     passed=bool(calibration_ok and drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
     return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
