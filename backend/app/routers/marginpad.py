@@ -41,7 +41,9 @@ async def scheduled_learning():return await learning.refresh()
 @router.post("/derivatives/refresh",dependencies=[Depends(verify_refresh_token)])
 async def scheduled_derivatives():
     if not mp.enabled() or mp.now().hour!=16:return {"state":"outside_daily_context_slot","asset_errors":{}}
-    return await derivatives.collect()
+    collected=await derivatives.collect()
+    trained=await context.refresh()
+    return {"collection":collected,"context_learning":trained,"asset_errors":{}}
 @router.post("/validation/refresh",dependencies=[Depends(verify_refresh_token)])
 async def scheduled_validation():return await validation.refresh()
 
