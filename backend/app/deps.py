@@ -1,5 +1,6 @@
 """Shared FastAPI dependencies."""
 from hmac import compare_digest
+from anyio import to_thread
 
 from fastapi import Header, HTTPException
 
@@ -26,7 +27,7 @@ async def verify_admin(authorization: str = Header(default="")) -> None:
     if scheme.lower() != "bearer" or not token or len(token)>8192:
         raise HTTPException(401,"Administrator session required")
     try:
-        user = get_supabase().auth.get_user(token).user
+        user = await to_thread.run_sync(lambda: get_supabase().auth.get_user(token).user)
     except Exception:
         raise HTTPException(401,"Invalid administrator session") from None
     if not user or (user.app_metadata or {}).get("macro_admin") is not True:

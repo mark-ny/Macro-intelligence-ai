@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from app.request_limits import BoundedRequestBody
 from starlette.requests import Request
 import logging
 import os
@@ -63,7 +65,14 @@ app = FastAPI(
 @app.exception_handler(Exception)
 async def safe_unhandled_error(request: Request, exc: Exception):
     logging.getLogger(__name__).error("Unhandled %s on %s", type(exc).__name__, request.url.path)
-    return JSONResponse(status_code=500,content={"detail":"Internal service error"})
+    return JSONResponse(status_code=500,content={"detail":"Internal service error"},headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request:Request,exc:RequestValidationError):
+    # Pydantic errors may otherwise echo supplied tokens, JSON values or
+    # malformed provider configuration. Return only field locations/types.
+    errors=[{"loc":e["loc"],"type":e["type"],"msg":"Invalid request value"} for e in exc.errors()]
+    return JSONResponse(status_code=422,content={"detail":errors},headers={"Cache-Control":"no-store"})
 
 
 @app.middleware("http")
@@ -77,6 +86,8 @@ async def response_security(request: Request, call_next):
         response.headers["Cache-Control"]="no-store"
     return response
 
+
+app.add_middleware(BoundedRequestBody)
 
 app.add_middleware(
     CORSMiddleware,
