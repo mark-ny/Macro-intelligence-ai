@@ -137,7 +137,7 @@ async def recent(symbol,frame):
         days={"M1":1,"M5":2,"M15":4,"M30":4,"H1":7,"H4":14,"D1":14,"W1":60,"MN1":150}[frame]
         bars,report=await request_window(symbol,frame,end-timedelta(days=days),end)
         await asyncio.to_thread(store,symbol,frame,bars)
-        return {"state":"partial" if report["truncated"] else "updated",**report}
+        return {"state":"partial" if report["truncated"] or report["coverage"]!="complete" else "updated",**report}
 def history(symbol,frame):
     if not configured() or symbol not in symbols() or frame not in FRAMES:raise FeedError("ConfigurationRequired")
     rows=filt(get_supabase().table("broker_candles").select("bar_start,open,high,low,close,tick_volume,spread"),symbol,frame).order("bar_start",desc=True).limit(600).execute().data
