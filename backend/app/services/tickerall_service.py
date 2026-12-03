@@ -207,7 +207,12 @@ async def repair_recent_gap(symbol,frame,slot=None):
         await verify_symbol(symbol)
         h=await asyncio.to_thread(history,symbol,frame)
         gaps=gap_candidates(h["bars"],frame,now())
-        if not gaps:return {"state":"no_short_gap","asset_errors":{}}
+        from app.services import broker_session_calendar as calendar
+        intervals=calendar.windows(symbol,now())
+        if intervals is not None:
+            delta=timedelta(seconds=FRAMES[frame])
+            gaps=[(a,b) for a,b in gaps if calendar.covers(intervals,a-delta,b+2*delta)]
+        if not gaps:return {"state":"no_short_gap","calendar_mode":"operator_reviewed" if intervals is not None else "heuristic","asset_errors":{}}
         # Rotate across candidates, rather than retry a normal closure first
         # on every scheduled invocation. No extra candle call per invocation.
         index=(int(now().timestamp())//28800 if slot is None else slot)%len(gaps)
@@ -222,7 +227,7 @@ async def repair_recent_gap(symbol,frame,slot=None):
         recovered=sum(start+i*delta in stamps for i in range(expected))
         return {**report,"state":"recovered" if recovered==expected else "unresolved",
             "expected_intervals":expected,"recovered_intervals":recovered,
-            "gap_start":iso(start),"gap_end":iso(end),"session_calendar_verified":False,"asset_errors":{}}
+            "gap_start":iso(start),"gap_end":iso(end),"session_calendar_verified":False,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic","asset_errors":{}}
 
 async def scheduled():
     if not configured() or not get_settings().tickerall_history_enabled:return {"state":"disabled","asset_errors":{}}
