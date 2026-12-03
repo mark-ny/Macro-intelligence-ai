@@ -27,3 +27,76 @@ def test_replay_processed_candle_does_not_duplicate():
     st=initial_state(SIGNAL,NOW.isoformat())
     b=bar(0,100,103,99,102);status,out=advance(st,[b],NOW+timedelta(minutes=15))
     assert advance(out,[b],NOW+timedelta(minutes=15))==(status,out)
+
+def test_lifecycle_read_retries_transport_only(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock, AsyncMock
+    import httpx
+    import pytest
+    from app.services import signal_lifecycle_service as svc
+    sleep=AsyncMock()
+    monkeypatch.setattr(svc.asyncio,"sleep",sleep)
+    first=Mock()
+    first.execute.side_effect=httpx.RemoteProtocolError("Server disconnected")
+    second=Mock()
+    second.execute.return_value=SimpleNamespace(data=[{"alert_key":"test"}])
+    factory=Mock(side_effect=[first,second])
+    assert asyncio.run(svc.read_rows(factory))==[{"alert_key":"test"}]
+    assert factory.call_count==2
+    sleep.assert_awaited_once_with(1)
+    broken=Mock()
+    broken.execute.side_effect=httpx.RemoteProtocolError("Server disconnected")
+    factory=Mock(return_value=broken)
+    with pytest.raises(httpx.RemoteProtocolError):
+        asyncio.run(svc.read_rows(factory))
+    assert factory.call_count==2
+    rejected=Mock()
+    rejected.execute.side_effect=ValueError("invalid query")
+    factory=Mock(return_value=rejected)
+    with pytest.raises(ValueError):
+        asyncio.run(svc.read_rows(factory))
+    assert factory.call_count==1
+
+def test_lifecycle_refresh_reports_persistent_read_failure_without_sends(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock, AsyncMock
+    import httpx
+    from app.services import signal_lifecycle_service as svc
+    monkeypatch.setattr(svc,"configuration",lambda:(True,"test","123"))
+    monkeypatch.setattr(svc,"valid_config",lambda *_:True)
+    monkeypatch.setattr(svc.asyncio,"sleep",AsyncMock())
+    db=Mock()
+    query=db.table.return_value
+    for name in ("select","eq","like","gte","limit","order"):
+        getattr(query,name).return_value=query
+    query.execute.side_effect=httpx.RemoteProtocolError("Server disconnected")
+    monkeypatch.setattr(svc,"get_supabase",lambda:db)
+    deliver=AsyncMock()
+    monkeypatch.setattr(svc,"deliver",deliver)
+    result=asyncio.run(svc.refresh_lifecycles())
+    assert result=={"state":"degraded","updated":0,"sent":0,"asset_errors":{"telegram_lifecycle":"RemoteProtocolError"}}
+    assert query.execute.call_count==2
+    deliver.assert_not_awaited()
+    query.update.assert_not_called()
+
+def test_lifecycle_refresh_recovers_initial_database_read(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock, AsyncMock
+    import httpx
+    from app.services import signal_lifecycle_service as svc
+    monkeypatch.setattr(svc,"configuration",lambda:(True,"test","123"))
+    monkeypatch.setattr(svc,"valid_config",lambda *_:True)
+    monkeypatch.setattr(svc.asyncio,"sleep",AsyncMock())
+    db=Mock()
+    query=db.table.return_value
+    for name in ("select","eq","like","gte","limit","order"):
+        getattr(query,name).return_value=query
+    query.execute.side_effect=[httpx.RemoteProtocolError("Server disconnected"),SimpleNamespace(data=[]),SimpleNamespace(data=[])]
+    monkeypatch.setattr(svc,"get_supabase",lambda:db)
+    deliver=AsyncMock()
+    monkeypatch.setattr(svc,"deliver",deliver)
+    assert asyncio.run(svc.refresh_lifecycles())=={"state":"enabled","updated":0,"sent":0,"asset_errors":{}}
+    assert query.execute.call_count==3
+    deliver.assert_not_awaited()
