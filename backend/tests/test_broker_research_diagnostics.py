@@ -66,3 +66,43 @@ def test_new_research_routes_are_private():
         assert r.status_code==401
         assert r.headers["cache-control"]=="no-store"
     assert client.post("/api/broker-data/admin/position-size",json={}).status_code==401
+
+
+def test_shared_cursor_uses_exactly_three_native_frames(monkeypatch):
+    t=datetime(2026,1,1,tzinfo=timezone.utc)
+    monkeypatch.setattr(d.feed,"now",lambda:t)
+    calls=[]
+    def replay(symbol,frame,cursor):
+        calls.append((symbol,frame,cursor))
+        return {"bars":[],"cursor":cursor.isoformat()}
+    monkeypatch.setattr(d,"replay",replay)
+    out=d.synchronized_replay("XAUUSDm",t)
+    assert list(out["frames"])==["M15","H1","H4"]
+    assert calls==[("XAUUSDm",f,t) for f in ("M15","H1","H4")]
+    with pytest.raises(ValueError):d.synchronized_replay("XAUUSDm",t+timedelta(seconds=1))
+
+def test_portfolio_stale_mark_never_becomes_zero_pnl():
+    t=datetime(2026,1,1,tzinfo=timezone.utc)
+    state={"equity":10000,"day_start_equity":10000,"day":"2026-01-01","unknown":2,
+           "active":{"entry":2000,"units":.5,"risk_usd":50,"last_observed_at":t.isoformat(),"unrealized_pnl":-25}}
+    r=d.portfolio_risk(state,False,t+timedelta(seconds=10))
+    assert r["marked_equity"]==9975 and r["remaining_marked_loss_budget"]==175
+    assert r["entry_notional_pct"]==10 and r["planned_risk_pct"]==.5
+    stale=d.portfolio_risk(state,False,t+timedelta(seconds=46))
+    assert stale["state"]=="stale_mark" and stale["marked_equity"] is None
+    assert stale["remaining_marked_loss_budget"] is None
+
+def test_recent_journal_keeps_unknown_outcomes_distinct():
+    a={"event_id":"a","kind":"closed","payload":{"model":"ote","entry_regime":"aligned_normal","pnl":50,"risk_usd":25,"reason":"target"}}
+    b={"event_id":"b","kind":"coverage_unknown","payload":{"model":"ote","entry_regime":"aligned_normal","pnl":None}}
+    c={"event_id":"c","kind":"closed","payload":{"model":"ote","entry_regime":"aligned_normal","pnl":-25,"risk_usd":25,"reason":"stop"}}
+    r=d.journal_summary([a,b,c,a])
+    assert r["outcomes"]==3 and r["unknown"]==1 and r["known_net_pnl_usd"]==25
+    assert r["target_success_rate"]==1/3 and r["mean_known_r"]==.5
+    assert r["groups"][0]["known"]==2
+
+def test_sync_and_diagnostics_routes_are_private():
+    client=TestClient(app)
+    for path in ("synchronized-replay?symbol=XAUUSDm&cursor=2026-01-01T00:00:00Z","paper/diagnostics"):
+        r=client.get("/api/broker-data/admin/"+path)
+        assert r.status_code==401 and r.headers["cache-control"]=="no-store"
