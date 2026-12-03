@@ -1,5 +1,5 @@
 """Read-only MarginPad index adapter; never substitutes CME, QQQ or MT5 data."""
-import asyncio,json,time,re
+import asyncio,json,time
 from collections import deque
 from datetime import datetime,timezone,timedelta
 from hashlib import sha256
@@ -131,9 +131,25 @@ async def collect(frame,mode="recent"):
                 t=now();await asyncio.to_thread(lambda:get_supabase().table("broker_history_jobs").upsert({"dataset":dataset(),"symbol":symbol(),"timeframe":frame,"target_start":(t-timedelta(days=730)).isoformat(),"anchor_at":t.isoformat(),"cursor_at":end.isoformat(),"status":"floor","last_result":{"reason":"empty_page_not_proof_of_entire_archive"}},on_conflict="dataset,symbol,timeframe").execute())
             return {"state":"empty_or_floor","count":0}
         if mode=="repair":
-            bars=[r for r in bars if a<=native.parse(r["bar_start"])<=b]
+            delta=timedelta(minutes=FRAMES[frame])
+            bars=[r for r in bars if a<=native.parse(r["bar_start"])<=b and (native.parse(r["bar_start"])-a)%delta==timedelta(0)]
+        elif mode=="recent":
+            latest=await asyncio.to_thread(rows,frame,1)
+            if latest:
+                cutoff=native.parse(latest[-1]["datetime"])-timedelta(minutes=96*FRAMES[frame])
+                bars=[r for r in bars if native.parse(r["bar_start"])>=cutoff]
         await asyncio.to_thread(store,frame,bars)
         return {"state":"stored" if bars else "unresolved","count":len(bars),"mode":mode,"frame":frame,"calendar_verified":False}
+
+async def quote():
+    if not enabled():return {"state":"disabled","price":None}
+    try:
+        p=await get("/api/bot/v1/price",{"symbol":symbol()})
+        if p.get("symbol")!=symbol():raise MarginError("QuoteIdentityMismatch")
+        price=number(p["price"]);stamp=datetime.fromtimestamp(number(p["ts"])/1000,timezone.utc)
+        if price<=0 or stamp>now()+timedelta(seconds=30):raise MarginError("InvalidQuote")
+        return {"state":"recent" if now()-stamp<=timedelta(seconds=120) else "aged","price":price,"as_of":stamp.isoformat(),"executable":False}
+    except Exception as exc:return {"state":"unavailable","price":None,"diagnostic":str(exc) if isinstance(exc,MarginError) else type(exc).__name__}
 
 def status():
     if not enabled():return {"state":"disabled_or_mapping_required","symbol":symbol() or None,"counts":{}}
