@@ -1,4 +1,6 @@
 """Additional official macro observations; not calibrated trading signals."""
+import asyncio
+import httpx
 from datetime import datetime, timezone
 from math import isfinite
 from app.cache import clear_cache, ttl_cache
@@ -43,6 +45,19 @@ def summarize(series: str, rows: list[dict], now: datetime) -> dict:
         result["yoy_pct"] = round((by_date[latest] / base - 1) * 100, 3) if base and base > 0 else None
     return result
 
+async def store_observations(db, rows):
+    # These batches are deterministic upserts on (series,date), not event
+    # inserts or counters. Replaying the identical batch cannot duplicate rows.
+    for attempt in range(2):
+        try:
+            db.table("macro_observations").upsert(rows, on_conflict="series,date").execute()
+            return
+        except httpx.TransportError:
+            if attempt:
+                raise
+            await asyncio.sleep(1)
+
+
 async def refresh_indicators() -> dict:
     db = get_supabase()
     errors = {}
@@ -56,7 +71,7 @@ async def refresh_indicators() -> dict:
             if not rows:
                 raise ValueError("no valid observations")
             for i in range(0, len(rows), 500):
-                db.table("macro_observations").upsert(rows[i:i+500], on_conflict="series,date").execute()
+                await store_observations(db, rows[i:i+500])
             total += len(rows)
         except Exception as exc:
             errors[series] = type(exc).__name__
