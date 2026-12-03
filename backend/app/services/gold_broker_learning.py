@@ -10,6 +10,7 @@ import numpy as np
 from app.config import get_settings
 from app.database import get_supabase
 from app.services import tickerall_service as feed
+from app.services.broker_research_diagnostics import block_bootstrap
 from app.services.intraday_models_service import patterns,MODELS
 from app.services.intraday_learning_service import SHAPE,allowed,action
 from app.services.continuous_learning_service import digest
@@ -101,7 +102,8 @@ def evaluate(data,bars,q,start,end):
         x=np.r_[0,np.cumsum(v)];return round(float(np.max(np.maximum.accumulate(x)-x)),6)
     return {"steps":len(returns),"valid_steps":valid,"exposed_steps":exposed,"gap_exposure_steps":gaps,"spread_observed_steps":observed,
       "candidate_mean_pct":round(mean(returns),6) if returns else None,"baseline_mean_pct":round(mean(baseline),6) if baseline else None,
-      "candidate_drawdown_pct":dd(returns),"baseline_drawdown_pct":dd(baseline),"loss_reasons":losses}
+      "candidate_drawdown_pct":dd(returns),"baseline_drawdown_pct":dd(baseline),"loss_reasons":losses,
+      "resampling":block_bootstrap(returns)}
 def event_map(bars,gates):
     return {i:[p for p in patterns(bars[max(0,i-95):i+1]) if p["side"]==gates[i]] for i in range(23,len(bars)) if gates[i]}
 def simulate(bars,events,rule,start,end):
