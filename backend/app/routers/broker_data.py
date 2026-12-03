@@ -59,6 +59,9 @@ async def learning_status():
 
 @router.post("/learning/refresh",dependencies=[Depends(verify_refresh_token)])
 async def learning_refresh():
+    from app.services import nasdaq_broker_learning as nasdaq
+    # One training pipeline per scheduled slot when native Nasdaq is enabled.
+    if nasdaq.symbol() and int(feed.now().timestamp())//3600%2:return await nasdaq.refresh()
     return await learning.refresh()
 
 @router.post("/admin/learning/refresh",dependencies=[Depends(verify_admin)])
@@ -150,3 +153,14 @@ async def paper_diagnostics():
         return {"state":"observed","risk":diagnostics.portfolio_risk(row["state"],row["paused"],feed.now()),
             "journal":diagnostics.journal_summary(rows)}
     return await asyncio.to_thread(load)
+
+
+@router.get("/admin/nasdaq-learning",dependencies=[Depends(verify_admin)])
+async def nasdaq_learning_status():
+    from app.services import nasdaq_broker_learning as nasdaq
+    return await asyncio.to_thread(nasdaq.report)
+
+@router.post("/admin/nasdaq-learning/refresh",dependencies=[Depends(verify_admin)])
+async def nasdaq_learning_refresh():
+    from app.services import nasdaq_broker_learning as nasdaq
+    return await nasdaq.refresh()
