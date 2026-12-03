@@ -3,10 +3,11 @@ from datetime import datetime,timezone,timedelta
 from statistics import median
 from math import isfinite
 import httpx
+import asyncio
 from app.cache import ttl_cache,clear_cache
 from app.database import get_supabase
 from app.config import get_settings
-from app.services.market_data_service import get_stored_bars,resample_bars,validate_daily_bars,TIME_SERIES_URL
+from app.services.market_data_service import get_stored_bars,resample_bars,validate_daily_bars,TIME_SERIES_URL,daily_request_params,completed_daily_values,MarketFeedError
 from app.services.ict_service import detect_swings
 from app.services.advanced_ict_service import get_advanced,liquidity_levels
 from app.services.ai_decision_service import get_latest_decision
@@ -141,27 +142,45 @@ def smt_pair(primary,peer):
 
 def provider_error(exc):
     # Keep only the HTTP code, never the request URL containing the API key.
+    if isinstance(exc,MarketFeedError):
+        return exc.code
     if isinstance(exc,httpx.HTTPStatusError):
         return "HTTPStatus"+str(exc.response.status_code)
     return type(exc).__name__
 
+async def fetch_peer_bars(symbol,now):
+    """Retry one transient GET failure on a fresh connection; never retry quota or auth errors."""
+    params=daily_request_params(symbol,180,get_settings().twelvedata_api_key,now)
+    for attempt in range(2):
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response=await client.get(TIME_SERIES_URL,params=params)
+                response.raise_for_status()
+                payload=response.json()
+            break
+        except (httpx.TransportError,httpx.HTTPStatusError) as exc:
+            if attempt or (isinstance(exc,httpx.HTTPStatusError) and not 500<=exc.response.status_code<600):
+                raise
+            await asyncio.sleep(1)
+    if not isinstance(payload,dict):
+        raise MarketFeedError("InvalidProviderPayload")
+    if payload.get("status")=="error":
+        raise MarketFeedError("ProviderRateLimited" if payload.get("code") in (429,"429") else "ProviderRejectedRequest")
+    bars=completed_daily_values(payload.get("values"),now)
+    validate_daily_bars(bars,now)
+    if len(bars)<21:raise MarketFeedError("InsufficientCompletedPeerHistory")
+    return bars
+
 async def refresh_peers():
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat();errors={};written=0
-    async with httpx.AsyncClient(timeout=20) as client:
-        for asset,symbol in PEERS.items():
-            try:
-                existing=db.table("ict_peer_prices").select("fetched_on").eq("asset",asset).eq("symbol",symbol).eq("fetched_on",today).limit(1).execute().data
-                if existing:continue
-                response=await client.get(TIME_SERIES_URL,params={"symbol":symbol,"interval":"1day","outputsize":180,"apikey":get_settings().twelvedata_api_key})
-                response.raise_for_status();payload=response.json()
-                if payload.get("status")=="error" or not isinstance(payload.get("values"),list):raise ValueError("Peer unavailable")
-                raw=[{"datetime":str(v["datetime"])[:10],**{k:float(v[k]) for k in ("open","high","low","close")}} for v in payload["values"]]
-                validate_daily_bars(raw,now)
-                bars=clean_bars(raw,now);validate_daily_bars(bars,now)
-                if len(bars)<21:raise ValueError("Insufficient completed peer history")
-                rows=[{"asset":asset,"symbol":symbol,"date":b["datetime"],"fetched_on":today,**{k:b[k] for k in ("open","high","low","close")}} for b in bars]
-                db.table("ict_peer_prices").upsert(rows,on_conflict="asset,date").execute();written+=len(rows)
-            except Exception as exc:errors[asset]=provider_error(exc)
+    for asset,symbol in PEERS.items():
+        try:
+            existing=db.table("ict_peer_prices").select("fetched_on").eq("asset",asset).eq("symbol",symbol).eq("fetched_on",today).limit(1).execute().data
+            if existing:continue
+            bars=await fetch_peer_bars(symbol,now)
+            rows=[{"asset":asset,"symbol":symbol,"date":b["datetime"],"fetched_on":today,**{k:b[k] for k in ("open","high","low","close")}} for b in bars]
+            db.table("ict_peer_prices").upsert(rows,on_conflict="asset,date").execute();written+=len(rows)
+        except Exception as exc:errors[asset]=provider_error(exc)
     clear_cache();return {"rows_written":written,"peer_errors":errors}
 
 def setup_grade(primary,events,zones,targets,smt):
