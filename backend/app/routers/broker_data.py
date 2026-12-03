@@ -125,3 +125,12 @@ async def replay_history(cursor:datetime,symbol:str=Query(min_length=1,max_lengt
 async def repair_gap(symbol:str=Query(min_length=1,max_length=80),timeframe:Literal["M15","H1","H4"]="M15"):
     try:return await feed.repair_recent_gap(symbol,timeframe)
     except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
+
+class ValidationRotation(BaseModel):
+    expected_revision:int=Field(ge=0)
+
+@router.post("/admin/validation/rotate",dependencies=[Depends(verify_admin)])
+async def rotate_validation(payload:ValidationRotation):
+    if not await asyncio.to_thread(paper.rotate_validation,payload.expected_revision):
+        raise HTTPException(409,"Pause and close virtual exposure first; a different forward-screened model must exist")
+    return await asyncio.to_thread(paper.report)

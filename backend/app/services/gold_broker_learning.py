@@ -202,6 +202,11 @@ def fit(frames):
       "trained_through":bars[-1]["datetime"],"training_hash":digest(frames)}
     frozen_q,frozen_meta=replay_fit(d,bars,len(bars))
     artifact["experience_replay"]={"q":frozen_q.tolist(),"training":frozen_meta}
+    metrics["learning_audit"]={"training_hash":artifact["training_hash"],"trained_through":artifact["trained_through"],
+        "incumbent_weight_hash":digest(artifact["q"]),"replay_weight_hash":digest(frozen_q.tolist()),
+        "incumbent_nonzero_weights":int(np.count_nonzero(np.asarray(artifact["q"]))),
+        "replay_nonzero_weights":int(np.count_nonzero(frozen_q)),
+        "replay_training_updates":frozen_meta["training_updates"],"trained_bars":len(bars)}
     return artifact,metrics
 def forward(artifact,frozen):
     # Fetch the earliest later observations; no moving-window selection.
@@ -241,6 +246,14 @@ async def refresh():
             if latest and (sum(b["datetime"]>latest["artifact"]["trained_through"] for b in bars)<RETRAIN or latest["observation_date"]==bars[-1]["datetime"][:10]):return {"state":"awaiting_new_bars","asset_errors":{}}
             artifact,historical=await asyncio.to_thread(fit,frames)
             if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","asset_errors":{}}
+            audit=historical["learning_audit"]
+            if latest:
+                previous=latest["artifact"]
+                audit["previous_training_hash"]=previous.get("training_hash")
+                audit["new_training_data"]=audit["training_hash"]!=previous.get("training_hash")
+                audit["incumbent_weights_changed"]=audit["incumbent_weight_hash"]!=digest(previous["q"])
+                prior_replay=previous.get("experience_replay")
+                audit["replay_weights_changed"]=audit["replay_weight_hash"]!=digest(prior_replay["q"]) if prior_replay else None
             row={"dataset":feed.dataset(),"symbol":symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":historical}
             await asyncio.to_thread(lambda:scoped("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             return {"state":"frozen","asset_errors":{}}

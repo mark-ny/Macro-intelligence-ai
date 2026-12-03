@@ -5,7 +5,7 @@ from math import isfinite
 from copy import deepcopy
 from app.database import get_supabase
 from app.services import tickerall_service as feed
-from app.services import gold_broker_learning as learning
+from app.services import gold_broker_learning as learning,gold_signal_validation as validation
 START=10000.;FEE=.00025;RISK=.005;MAX_NOTIONAL=.1;DAILY_LOSS=.02;GAP=45
 def initial():
     return {"equity":START,"day":feed.now().date().isoformat(),"day_start_equity":START,"active":None,"last_setup":None,"wins":0,"losses":0,"unknown":0,"loss_reasons":{}}
@@ -28,6 +28,20 @@ def control(paused,revision):
     row=load_state(True)
     if not row or row["revision"]!=revision:return False
     return commit(row,row["state"],paused)
+def rotate_validation(revision):
+    row=load_state(False)
+    if not row or row["revision"]!=revision or not row["paused"] or row["state"]["active"]:return False
+    s=deepcopy(row["state"]);old=s.get("validation")
+    if not old:return False
+    retired=s.get("retired_validation_policies",[])
+    if len(retired)>=64:return False
+    s["retired_validation_policies"]=[*retired,old["policy_id"]]
+    s["last_retired_validation"]=validation.evidence(old)
+    s.pop("validation",None)
+    # Do not discard the current evidence unless a new screened cohort exists.
+    if not validation.selected_policy(s):return False
+    return commit(row,s,True)
+
 def setup_key(p):return sha256((learning.symbol()+"|"+p["confirmed_at"]).encode()).hexdigest()[:40]
 def quote_valid(quote,now):
     try:
@@ -42,6 +56,7 @@ def advance(state,paused,quote,candidate,now):
         if (now-last).total_seconds()>GAP:
             event={**active,"reason":"quote_coverage_gap","closed_at":now.isoformat(),"pnl":None,"execution":"simulation_only"}
             s["active"]=None;s["unknown"]+=1
+            if s.get("validation"):s["validation"]=validation.record(s["validation"],"coverage_unknown",event)
             return s,True,(active["id"]+":unknown","coverage_unknown",event)
         if not ok:return s,paused,None
         t=feed.parse(quote["timestamp"])
@@ -58,6 +73,7 @@ def advance(state,paused,quote,candidate,now):
             s["wins"]+=int(pnl>0);s["losses"]+=int(pnl<=0)
             if pnl<=0:s["loss_reasons"][reason]=s["loss_reasons"].get(reason,0)+1
             event={**active,"exit":exit_price,"closed_at":t.isoformat(),"reason":reason,"pnl":round(pnl,6),"execution":"simulation_only"}
+            if s.get("validation"):s["validation"]=validation.record(s["validation"],"closed",event)
             return s,paused or day_stop,(active["id"]+":closed","closed",event)
         active["last_observed_at"]=t.isoformat();active["mark_price"]=exit_price;active["unrealized_pnl"]=round(pnl,6)
         return s,paused,None
@@ -77,11 +93,19 @@ def advance(state,paused,quote,candidate,now):
     active={"id":sid,"model":candidate["model"],"side":side,"entry":entry,"stop":stop,"target":target,"units":units,"risk_usd":risk*units,
        "opened_at":t,"last_observed_at":t,"mark_price":bid if side==1 else ask,"unrealized_pnl":-(ask-bid)*units-FEE*(bid+ask)*units,
        "execution":"simulation_only","confirmed_at":candidate["confirmed_at"]}
+    policy_id=candidate.get("policy_id")
+    if policy_id:
+        stats=s.get("validation")
+        if policy_id in s.get("retired_validation_policies",[]) or (stats and stats["policy_id"]!=policy_id):return s,paused,None
+        if not stats:s["validation"]=validation.empty(policy_id)
+        active["policy_id"]=policy_id
+        active["accuracy_gate"]=validation.evidence(s["validation"])["alert_eligible"]
     s["active"]=active;s["last_setup"]=sid
     return s,paused,(sid+":opened","opened",active)
 def tick(quote,candidate):
     row=load_state(True)
     if not row:return None
+    if candidate and not candidate.get("policy_id"):candidate=None
     s,paused,event=advance(row["state"],row["paused"],quote,candidate,feed.now())
     if s!=row["state"] or paused!=row["paused"]:
         if not commit(row,s,paused,event):return None
@@ -93,4 +117,5 @@ def report():
     journal=table("broker_paper_journal").order("event_at",desc=True).limit(40).execute().data
     return {"paused":row["paused"],"state":row["state"],"revision":row["revision"],
         "journal":[{k:v for k,v in r.items() if k not in ("dataset","symbol")} for r in journal],
+        "validation":validation.evidence(row["state"].get("validation")),"last_retired_validation":row["state"].get("last_retired_validation"),
         "mode":"virtual USD account; units are hypothetical price units, not MT5 lots; no broker orders; sampled quotes may miss intraperiod touches; coverage gap pauses lab without invented P&L"}

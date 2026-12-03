@@ -1,0 +1,92 @@
+"""Prospective, model-specific signal qualification. Research, never broker orders.
+
+The target is a target-before-stop success rate, not a confidence score.
+Unknown, flat, timeout and operator exits count as failures for this metric.
+Existing paper records without policy IDs are excluded, not relabeled.
+"""
+from math import sqrt,isfinite
+import numpy as np
+from app.services import gold_broker_learning as learning
+from app.services.intraday_learning_service import SHAPE,action
+
+TARGET=.80
+MIN_OUTCOMES=100
+MIN_DAYS=20
+MAX_UNKNOWN=.05
+
+def empty(policy_id):
+    return {"policy_id":policy_id,"outcomes":0,"target_wins":0,"unknown":0,
+        "net_r":0.0,"days":[],"loss_reasons":{}}
+
+def record(stats,kind,event):
+    """Called within the existing atomic paper-state/journal commit."""
+    if not stats or event.get("policy_id")!=stats["policy_id"]:return stats
+    out={**stats,"days":list(stats["days"]),"loss_reasons":dict(stats["loss_reasons"])}
+    out["outcomes"]+=1
+    pnl=event.get("pnl");risk=event.get("risk_usd")
+    known=kind=="closed" and isinstance(pnl,(int,float)) and isfinite(pnl) and isinstance(risk,(int,float)) and isfinite(risk) and risk>0
+    win=known and event.get("reason")=="target" and pnl>0
+    out["target_wins"]+=int(win)
+    out["unknown"]+=int(not known)
+    if known:out["net_r"]+=pnl/risk
+    if not win:
+        reason=event.get("reason","unknown") if known else "coverage_unknown"
+        out["loss_reasons"][reason]=out["loss_reasons"].get(reason,0)+1
+    day=event["closed_at"][:10]
+    if day not in out["days"] and len(out["days"])<366:out["days"].append(day)
+    return out
+
+def evidence(stats):
+    n=stats["outcomes"] if stats else 0
+    w=stats["target_wins"] if stats else 0
+    u=stats["unknown"] if stats else 0
+    days=len(stats["days"]) if stats else 0
+    p=w/n if n else None
+    z=1.96
+    lower=(p+z*z/(2*n)-z*sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n) if n else None
+    mean_r=stats["net_r"]/n if n else None
+    passed=bool(n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
+    return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
+        "observed_win_rate":p,"wilson_lower":max(0,lower) if lower is not None else None,"mean_net_r":mean_r,
+        "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
+        "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
+        "alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {}}
+
+def policies(row):
+    if not row or not row.get("forward"):return []
+    artifact=row["artifact"];forward=row["forward"];out=[]
+    replay=artifact.get("experience_replay")
+    if replay and (forward.get("experience_replay") or {}).get("comparison")=="review_only":
+        out.append((row["id"]+":replay",replay["q"]))
+    if forward.get("status")=="review_required":
+        out.append((row["id"]+":incumbent",artifact["q"]))
+    return out
+
+def selected_policy(state):
+    stats=state.get("validation")
+    pinned=stats["policy_id"] if stats else None
+    retired=set(state.get("retired_validation_policies",[]))
+    query=learning.cohorts("id,artifact,forward")
+    if pinned:
+        rows=query.eq("id",pinned.split(":")[0]).limit(1).execute().data
+    else:
+        rows=query.limit(8).execute().data
+    for row in rows:
+        for policy_id,raw in policies(row):
+            if policy_id in retired or (pinned and pinned!=policy_id):continue
+            q=np.asarray(raw,dtype=float)
+            if q.shape==SHAPE and np.isfinite(q).all():return policy_id,q
+    return None
+
+def qualify_model(candidates,features,state,policy):
+    stats=state.get("validation")
+    result=evidence(stats)
+    if not policy:return [],{**result,"model_state":"awaiting_forward_validated_model","alert_eligible":False}
+    policy_id,q=policy
+    _,_,states,gates=features
+    if not states or states[-1] is None or not gates[-1]:
+        return [],{**result,"model_state":"unaligned","alert_eligible":False}
+    vote=action(q,states[-1],0,gates[-1])
+    eligible=bool(result["alert_eligible"] and result["policy_id"]==policy_id)
+    selected=[{**p,"policy_id":policy_id,"model_vote":vote,"accuracy_gate":eligible} for p in candidates if vote and p["side"]==vote]
+    return selected,{**result,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}
