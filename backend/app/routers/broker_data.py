@@ -87,3 +87,36 @@ async def paper_control(payload:PaperControl):
 async def account_summary():
     try:return await broker_account.summary()
     except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
+
+# Phases 15–18: admin-only, bounded, non-executing research controls.
+from datetime import datetime
+from app.services import broker_research_diagnostics as diagnostics
+
+class PositionSizing(BaseModel):
+    equity:float=Field(gt=0,le=1e9,allow_inf_nan=False)
+    risk_pct:float=Field(gt=0,le=2,allow_inf_nan=False)
+    entry:float=Field(gt=0,le=1e7,allow_inf_nan=False)
+    stop:float=Field(gt=0,le=1e7,allow_inf_nan=False)
+    contract_size:float=Field(gt=0,le=1e6,allow_inf_nan=False)
+    lot_step:float=Field(ge=0.000001,le=1000,allow_inf_nan=False)
+    min_lot:float=Field(ge=0.000001,le=1000,allow_inf_nan=False)
+    max_lot:float=Field(ge=0.000001,le=1000,allow_inf_nan=False)
+    cost_per_lot:float=Field(ge=0,le=1e6,allow_inf_nan=False)
+    confirmed_usd_specs:Literal[True]
+
+@router.post("/admin/position-size",dependencies=[Depends(verify_admin)])
+async def size_position(payload:PositionSizing):
+    try:return diagnostics.position_size(**payload.model_dump(exclude={"confirmed_usd_specs"}))
+    except ValueError:raise HTTPException(422,"Invalid sizing inputs") from None
+
+@router.get("/admin/coverage",dependencies=[Depends(verify_admin)])
+async def coverage_status(symbol:str=Query(min_length=1,max_length=80),timeframe:Literal["M15","H1","H4"]="M15"):
+    try:
+        history=await asyncio.to_thread(feed.history,symbol,timeframe)
+        return {"symbol":symbol,"timeframe":timeframe,**diagnostics.coverage(history["bars"],feed.FRAMES[timeframe],feed.now())}
+    except (feed.FeedError,ValueError):raise HTTPException(409,"Coverage unavailable") from None
+
+@router.get("/admin/replay",dependencies=[Depends(verify_admin)])
+async def replay_history(cursor:datetime,symbol:str=Query(min_length=1,max_length=80),timeframe:Literal["M15","H1","H4"]="M15"):
+    try:return await asyncio.to_thread(diagnostics.replay,symbol,timeframe,cursor)
+    except (feed.FeedError,ValueError):raise HTTPException(422,"Invalid replay cursor or unavailable history") from None
