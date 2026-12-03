@@ -1,0 +1,196 @@
+[
+  {
+    "id": "terminal",
+    "label": "Trading Terminal",
+    "description": "Market charts and private MT5 Gold feed.",
+    "href": "/",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/",
+        "label": "Market terminal",
+        "aliases": [
+          "/terminal"
+        ]
+      },
+      {
+        "href": "/broker-terminal",
+        "label": "MT5 Gold",
+        "restricted": true
+      }
+    ]
+  },
+  {
+    "id": "macro",
+    "label": "Macro Research",
+    "description": "Economic context, central banks, yields, dollar and news.",
+    "href": "/overview",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/overview",
+        "label": "Overview"
+      },
+      {
+        "href": "/macro-analysis",
+        "label": "Macro analysis"
+      },
+      {
+        "href": "/treasury",
+        "label": "Treasury"
+      },
+      {
+        "href": "/rates",
+        "label": "Interest rates"
+      },
+      {
+        "href": "/dxy",
+        "label": "Dollar index"
+      },
+      {
+        "href": "/news",
+        "label": "Economic news"
+      }
+    ]
+  },
+  {
+    "id": "ict",
+    "label": "ICT Workspace",
+    "description": "Price structure, liquidity, dealing ranges and multi-timeframe analysis.",
+    "href": "/ict-workspace",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/ict-workspace",
+        "label": "Advanced charts"
+      },
+      {
+        "href": "/top-down",
+        "label": "Top-down"
+      },
+      {
+        "href": "/ict",
+        "label": "ICT analysis"
+      },
+      {
+        "href": "/ipda",
+        "label": "IPDA ranges"
+      }
+    ]
+  },
+  {
+    "id": "research",
+    "label": "Research Desk",
+    "description": "Research thesis, evidence, AI decisions and explanations.",
+    "href": "/research-desk",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/research-desk",
+        "label": "Desk reports"
+      },
+      {
+        "href": "/ai-decision",
+        "label": "AI decisions"
+      },
+      {
+        "href": "/intelligence",
+        "label": "Specialist intelligence"
+      },
+      {
+        "href": "/assistant",
+        "label": "AI assistant"
+      }
+    ]
+  },
+  {
+    "id": "learning",
+    "label": "AI Academy",
+    "description": "Training, validation, challenger models and the private Gold laboratory.",
+    "href": "/academy",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/academy",
+        "label": "Curriculum"
+      },
+      {
+        "href": "/gold-lab",
+        "label": "Gold AI & demo",
+        "restricted": true
+      },
+      {
+        "href": "/continuous-learning",
+        "label": "Continuous learning"
+      },
+      {
+        "href": "/intraday-research",
+        "label": "Intraday discovery"
+      },
+      {
+        "href": "/institutional",
+        "label": "Model competition"
+      },
+      {
+        "href": "/history",
+        "label": "Learning history"
+      }
+    ]
+  },
+  {
+    "id": "strategy",
+    "label": "Strategy & Replay",
+    "description": "Backtests, simulations, paper portfolios, replay and performance.",
+    "href": "/strategy-lab",
+    "section": "workspace",
+    "tabs": [
+      {
+        "href": "/strategy-lab",
+        "label": "Strategy lab"
+      },
+      {
+        "href": "/research-lab",
+        "label": "Models & portfolios"
+      },
+      {
+        "href": "/market-replay",
+        "label": "Market replay"
+      },
+      {
+        "href": "/performance",
+        "label": "Performance"
+      }
+    ]
+  },
+  {
+    "id": "notifications",
+    "label": "Notifications",
+    "description": "Your market and system notifications.",
+    "href": "/notifications",
+    "section": "utility",
+    "tabs": [
+      {
+        "href": "/notifications",
+        "label": "Notifications"
+      }
+    ]
+  },
+  {
+    "id": "settings",
+    "label": "Settings",
+    "description": "Preferences and restricted system administration.",
+    "href": "/settings",
+    "section": "utility",
+    "tabs": [
+      {
+        "href": "/settings",
+        "label": "Preferences"
+      },
+      {
+        "href": "/admin",
+        "label": "Administration",
+        "restricted": true
+      }
+    ]
+  }
+]

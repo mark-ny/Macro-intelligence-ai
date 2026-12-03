@@ -1,64 +1,19 @@
 "use client";
 
-import {
-  BarChart3,
-  Bell,
-  Bot,
-  BrainCircuit,
-  CandlestickChart,
-  History,
-  Landmark,
-  LayoutDashboard,
-  Layers,
-  Menu,
-  Newspaper,
-  Percent,
-  Settings,
-  Banknote,
-  Telescope,
-  Waves,
-  X,
-} from "lucide-react";
+import {BarChart3,Bell,BrainCircuit,CandlestickChart,Landmark,LayoutDashboard,Menu,Settings,Telescope,X} from "lucide-react";
+import type {LucideIcon} from "lucide-react";
+import {WORKSPACES,findWorkspace} from "@/lib/workspaces";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { useNav } from "@/components/layout/NavContext";
 import { AccountStatus } from "@/components/layout/AccountStatus";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Institutional terminal", icon: LayoutDashboard },
-  { href: "/broker-terminal", label: "MT5 broker terminal", icon: CandlestickChart },
-  { href: "/gold-lab", label: "Gold AI & demo lab", icon: BrainCircuit },
-  { href: "/overview", label: "Macro overview", icon: Layers },
-  { href: "/top-down", label: "Top-down analysis", icon: Telescope },
-  { href: "/macro-analysis", label: "Macro Analysis", icon: Waves },
-  { href: "/ipda", label: "IPDA Data Ranges", icon: Layers },
-  { href: "/treasury", label: "Treasury", icon: Landmark },
-  { href: "/rates", label: "Interest rates", icon: Percent },
-  { href: "/news", label: "Economic news", icon: Newspaper },
-  { href: "/dxy", label: "DXY forecast", icon: Banknote },
-  { href: "/ict", label: "ICT analysis", icon: CandlestickChart },
-  { href: "/intelligence", label: "Intelligence lab", icon: Telescope },
-  { href: "/institutional", label: "Institutional research", icon: Landmark },
-  { href: "/ict-workspace", label: "Advanced ICT workspace", icon: CandlestickChart },
-  { href: "/research-desk", label: "Research desk", icon: BrainCircuit },
-  { href: "/strategy-lab", label: "Strategy laboratory", icon: BarChart3 },
-  { href: "/academy", label: "AI Trading Academy", icon: BrainCircuit },
-  { href: "/continuous-learning", label: "Continuous learning", icon: BrainCircuit },
-  { href: "/intraday-research", label: "Intraday strategy research", icon: CandlestickChart },
-  { href: "/market-replay", label: "Market replay", icon: History },
-  { href: "/ai-decision", label: "AI decision", icon: BrainCircuit },
-  { href: "/history", label: "Historical learning", icon: History },
-  { href: "/research-lab", label: "Research & paper portfolio", icon: BarChart3 },
-  { href: "/admin", label: "Administration", icon: Settings },
-  { href: "/performance", label: "Performance", icon: BarChart3 },
-  { href: "/notifications", label: "Notifications", icon: Bell },
-  { href: "/assistant", label: "AI Assistant", icon: Bot },
-  { href: "/settings", label: "Settings", icon: Settings },
-];
-
+const ICONS:Record<string,LucideIcon>={
+ terminal:LayoutDashboard,macro:Landmark,ict:CandlestickChart,research:Telescope,learning:BrainCircuit,strategy:BarChart3,notifications:Bell,settings:Settings
+};
 export function Sidebar() {
-  const pathname = usePathname();
+  const activeWorkspace=findWorkspace(usePathname())?.workspace.id;
   const { open, setOpen } = useNav();
 
   return (
@@ -86,7 +41,7 @@ export function Sidebar() {
         />
       )}
 
-      <nav
+      <nav aria-label="Main navigation"
         className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col border-r border-border bg-panel transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
@@ -107,27 +62,25 @@ export function Sidebar() {
           </span>
         </div>
 
-        <ul className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active = href === "/" ? pathname === "/" || pathname === "/terminal" : pathname?.startsWith(href);
-            return (
-              <li key={href}>
-                <Link
-                  href={href}
-                  onClick={() => setOpen(false)}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
-                    active
-                      ? "border-l-2 border-gold bg-gold/10 text-gold"
-                      : "text-muted hover:bg-white/5 hover:text-ink"
-                  }`}
-                >
-                  <Icon size={16} aria-hidden="true" />
-                  {label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="flex-1 overflow-y-auto px-3 py-4">
+          {["workspace","utility"].map(section=>(
+            <div key={section} className={section==="utility"?"mt-6 border-t border-border pt-4":""}>
+              <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-muted">{section==="workspace"?"Workspaces":"System"}</p>
+              <ul className="space-y-1">
+                {WORKSPACES.filter(w=>w.section===section).map(w=>{
+                  const Icon=ICONS[w.id]??LayoutDashboard;
+                  const active=activeWorkspace===w.id;
+                  return <li key={w.id}>
+                    <Link href={w.href} onClick={()=>setOpen(false)} aria-current={active?"location":undefined}
+                      className={`flex min-h-11 items-center gap-3 rounded-lg border-l-2 px-3 py-2.5 text-sm font-medium transition-colors ${active?"border-gold bg-gold/10 text-gold":"border-transparent text-muted hover:bg-white/5 hover:text-ink"}`}>
+                      <Icon size={17} aria-hidden="true"/><span>{w.label}</span>
+                    </Link>
+                  </li>;
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
 
         <AccountStatus />
       </nav>

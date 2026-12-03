@@ -27,7 +27,7 @@ export default async function DashboardPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-medium text-ink">Dashboard</h1>
+        <h1 className="font-display text-2xl font-medium text-ink">Macro overview</h1>
         <p className="mt-1 text-sm text-muted">
           Gold (XAU/USD) and Nasdaq (QQQ proxy) macro intelligence. Daily observations, not a live futures feed.
         </p>
@@ -107,13 +107,7 @@ export default async function DashboardPage() {
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <NavCard href="/top-down" label="Top-down analysis" />
-        <NavCard href="/ict" label="ICT analysis" />
-        <NavCard href="/history" label="Historical learning" />
-        <NavCard href="/performance" label="Performance analytics" />
-        <NavCard href="/notifications" label="Notifications" />
-      </div>
+
     </div>
   );
 }
@@ -145,13 +139,3 @@ function DecisionCard({
   );
 }
 
-function NavCard({ href, label }: { href: string; label: string }) {
-  return (
-    <Link
-      href={href}
-      className="block rounded border border-border bg-panel p-4 text-sm text-ink transition-colors hover:border-steel/50"
-    >
-      {label} →
-    </Link>
-  );
-}
