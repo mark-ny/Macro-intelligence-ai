@@ -1,0 +1,46 @@
+from typing import Literal
+import asyncio
+from fastapi import APIRouter,Depends,HTTPException
+from app.deps import verify_admin,verify_refresh_token
+from app.services import marginpad_service as mp,marginpad_learning as learning,marginpad_derivatives as derivatives,marginpad_context_learning as context,marginpad_validation as validation
+
+router=APIRouter()
+Frame=Literal["M1","M5","M15","M30","H1","H4","D1"]
+Mode=Literal["recent","backfill","repair"]
+
+@router.get("/admin/status",dependencies=[Depends(verify_admin)])
+async def status():
+    return await asyncio.to_thread(mp.status)
+@router.get("/admin/candles",dependencies=[Depends(verify_admin)])
+async def candles(frame:Frame="M15"):
+    return {"symbol":mp.symbol(),"frame":frame,"bars":await asyncio.to_thread(mp.rows,frame,600)}
+@router.get("/admin/discover",dependencies=[Depends(verify_admin)])
+async def discover():
+    try:return {"markets":await mp.discover(),"documented_symbol":"NAS100"}
+    except mp.MarginError as exc:raise HTTPException(409,str(exc)) from None
+@router.post("/admin/collect",dependencies=[Depends(verify_admin)])
+async def collect(frame:Frame="M15",mode:Mode="recent"):
+    try:return await mp.collect(frame,mode)
+    except mp.MarginError as exc:raise HTTPException(409,str(exc)) from None
+@router.get("/admin/learning",dependencies=[Depends(verify_admin)])
+async def learn_status():return await asyncio.to_thread(learning.report)
+@router.post("/admin/learning/refresh",dependencies=[Depends(verify_admin)])
+async def learn_refresh():return await learning.refresh()
+@router.get("/admin/derivatives",dependencies=[Depends(verify_admin)])
+async def derivatives_status():return await asyncio.to_thread(derivatives.report)
+@router.post("/admin/derivatives/refresh",dependencies=[Depends(verify_admin)])
+async def derivatives_refresh():return await derivatives.collect()
+@router.get("/admin/context",dependencies=[Depends(verify_admin)])
+async def context_status():return await asyncio.to_thread(context.report)
+@router.get("/admin/validation",dependencies=[Depends(verify_admin)])
+async def validation_status():return await asyncio.to_thread(validation.report)
+@router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
+async def refresh():return await mp.scheduled()
+@router.post("/learning/refresh",dependencies=[Depends(verify_refresh_token)])
+async def scheduled_learning():return await learning.refresh()
+@router.post("/derivatives/refresh",dependencies=[Depends(verify_refresh_token)])
+async def scheduled_derivatives():
+    if not mp.enabled() or mp.now().hour!=16:return {"state":"outside_daily_context_slot","asset_errors":{}}
+    return await derivatives.collect()
+@router.post("/validation/refresh",dependencies=[Depends(verify_refresh_token)])
+async def scheduled_validation():return await validation.refresh()
