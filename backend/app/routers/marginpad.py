@@ -44,3 +44,8 @@ async def scheduled_derivatives():
     return await derivatives.collect()
 @router.post("/validation/refresh",dependencies=[Depends(verify_refresh_token)])
 async def scheduled_validation():return await validation.refresh()
+
+@router.get("/admin/comparison",dependencies=[Depends(verify_admin)])
+async def comparison_status():
+    from app.services import marginpad_comparison as comparison
+    return await asyncio.to_thread(comparison.compare)
