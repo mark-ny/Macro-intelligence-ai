@@ -72,7 +72,8 @@ async def response_security(request: Request, call_next):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="no-referrer"
     response.headers["X-Frame-Options"]="DENY"
-    if request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin","/api/broker-data")):
+    if (request.headers.get("Authorization") or request.headers.get("X-Refresh-Token")
+            or request.url.path.startswith(("/api/lab/admin","/api/intelligence/expectations","/api/telegram/admin","/api/broker-data","/api/settings","/api/notifications","/api/chat"))):
         response.headers["Cache-Control"]="no-store"
     return response
 
