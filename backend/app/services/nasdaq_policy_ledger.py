@@ -77,7 +77,7 @@ def query(fields="*"):
 
 def report():
     rows=query("id,frozen_at,observation_date,forward").order("frozen_at",desc=True).limit(366).execute().data
-    return {**evidence(rows,datetime.now(timezone.utc)),"pending":sum(r["forward"] is None for r in rows),"outbound_enabled":get_settings().nasdaq_validated_alerts_enabled}
+    return {**evidence(rows,datetime.now(timezone.utc)),"pending":sum(r["forward"] is None for r in rows),"outbound_enabled":get_settings().nasdaq_validated_alerts_enabled and not get_settings().marginpad_enabled}
 
 async def refresh():
     async with LOCK:
@@ -103,7 +103,7 @@ async def refresh():
             saved=db.table("price_learning_cohorts").upsert({"asset":"NQ","version":VERSION,"observation_date":signal["observation_date"],"frozen_at":now.isoformat(),"artifact":{"signal":signal},"historical":{"policy":VERSION,"prospective_only":True}},on_conflict="asset,version,observation_date",ignore_duplicates=True).execute()
             if not saved.data:return {"state":"already_recorded","updated":updated,"asset_errors":{}}
             enabled,token,chat=alerts.configuration()
-            if not (before["eligible"] and get_settings().nasdaq_validated_alerts_enabled and enabled and alerts.valid_config(token,chat)):return {"state":"recorded_research_only","updated":updated,"asset_errors":{}}
+            if not (before["eligible"] and not get_settings().marginpad_enabled and get_settings().nasdaq_validated_alerts_enabled and enabled and alerts.valid_config(token,chat)):return {"state":"recorded_research_only","updated":updated,"asset_errors":{}}
             send_now=datetime.now(timezone.utc)
             if send_now>=utc_time(signal["expires_at"]) or send_now.replace(minute=send_now.minute//15*15,second=0,microsecond=0)!=now.replace(minute=now.minute//15*15,second=0,microsecond=0):return {"state":"recorded_expired","asset_errors":{}}
             from app.services.signal_lifecycle_service import destination_hash,register_signal
