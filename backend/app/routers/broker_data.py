@@ -134,3 +134,19 @@ async def rotate_validation(payload:ValidationRotation):
     if not await asyncio.to_thread(paper.rotate_validation,payload.expected_revision):
         raise HTTPException(409,"Pause and close virtual exposure first; a different forward-screened model must exist")
     return await asyncio.to_thread(paper.report)
+
+
+@router.get("/admin/synchronized-replay",dependencies=[Depends(verify_admin)])
+async def synchronized_replay(cursor:datetime,symbol:str=Query(min_length=1,max_length=80)):
+    try:return await asyncio.to_thread(diagnostics.synchronized_replay,symbol,cursor)
+    except (feed.FeedError,ValueError):raise HTTPException(422,"Invalid replay cursor or unavailable history") from None
+
+@router.get("/admin/paper/diagnostics",dependencies=[Depends(verify_admin)])
+async def paper_diagnostics():
+    def load():
+        row=paper.load_state(False)
+        if not row:return {"state":"disabled"}
+        rows=paper.table("broker_paper_journal").in_("kind",["closed","coverage_unknown"]).order("event_at",desc=True).limit(200).execute().data
+        return {"state":"observed","risk":diagnostics.portfolio_risk(row["state"],row["paused"],feed.now()),
+            "journal":diagnostics.journal_summary(rows)}
+    return await asyncio.to_thread(load)
