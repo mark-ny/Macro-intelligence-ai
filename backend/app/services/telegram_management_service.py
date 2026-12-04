@@ -29,7 +29,7 @@ async def refresh_reports():
         key="report:"+kind+":"+end.date().isoformat()+":"+destination_hash(token,chat)[:16]
         try:
             rows=period_rows(token,chat,start,end)
-            body=f"MACRO INTELLIGENCE AI | {kind.upper()} OBSERVATION REPORT\nSignals created {start.date()} to {end.date()} (end exclusive, UTC); status at report generation.\n"+summary(rows)
+            body=f"MACRO INTELLIGENCE AI\n{kind.title()} observation report\n────────────────────\n\nSignals created {start.date()} to {end.date()} (end exclusive, UTC); status at report generation.\n"+summary(rows)
             status,error=await deliver(key,"TEST",{"kind":kind+"_summary","period_end":end.date().isoformat()},body,token,chat)
             if status=="sent":sent+=1
             elif status not in ("duplicate","previous_attempt"):errors[kind]=error or "DeliveryFailed"
@@ -63,6 +63,7 @@ async def handle_command(update,background=None):
     msg=update.get("message");uid=update.get("update_id")
     if not isinstance(msg,dict) or type(uid) is not int or not 0<=uid<10**16:return {"ok":True}
     dest=msg.get("chat") or {};sender=msg.get("from") or {}
+    if not isinstance(dest,dict) or not isinstance(sender,dict):return {"ok":True}
     if dest.get("type")!="private" or str(dest.get("id"))!=chat or str(sender.get("id"))!=chat:return {"ok":True}
     cmd=msg.get("text")
     if not isinstance(cmd,str) or not cmd.strip() or len(cmd)>2000:return {"ok":True}
