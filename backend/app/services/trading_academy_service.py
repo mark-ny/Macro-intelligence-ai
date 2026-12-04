@@ -76,7 +76,8 @@ async def refresh_academy(asset_filter=None):
             existing=db.table("adaptive_model_runs").select("id").eq("asset",asset).eq("model_version",MODEL).limit(1).execute().data
             # Peer curriculum is independently frozen once adequate historical
             # alignment exists, regardless of the original price experiment.
-            await refresh_intermarket(asset,db,now)
+            try:await refresh_intermarket(asset,db,now)
+            except Exception as exc:errors[asset+"_intermarket"]=type(exc).__name__
             if existing:continue
             bars=clean_bars(await get_stored_bars(asset),now)[-1600:]
             if len(bars)<MIN_HISTORY:continue
