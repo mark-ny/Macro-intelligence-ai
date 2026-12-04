@@ -12,7 +12,19 @@ from app.services import marginpad_service as mp,marginpad_derivatives as deriva
 from app.services.tickerall_service import parse
 from app.services.continuous_learning_service import digest
 
-VERSION="marginpad-context-specialists-v1"
+VERSION="marginpad-context-specialists-v2"
+
+def observed_snapshot(snapshot,frozen):
+    """Use only timestamped, recent inputs actually available at freeze."""
+    safe={}
+    for name in derivatives.FIELDS:
+        row=snapshot.get(name,{})
+        if not isinstance(row,dict) or row.get("state")!="observed" or not isinstance(row.get("values"),dict):continue
+        try:age=frozen-parse(row["as_of"])
+        except (KeyError,TypeError,ValueError,OverflowError,AttributeError):continue
+        if timedelta(0)<=age<=timedelta(hours=1):safe[name]=row
+    return safe
+
 
 def contexts(snapshot,previous=None):
     def values(name):return snapshot.get(name,{}).get("values",{}) if snapshot.get(name,{}).get("state")=="observed" else {}
@@ -45,7 +57,7 @@ def fit(rows,bars):
     stamps=[parse(b["datetime"]) for b in ordered]
     examples=[];previous=None;prior_time=None
     for row in sorted(rows,key=lambda x:parse(x["frozen_at"])):
-        t=parse(row["frozen_at"]);snapshot=row["artifact"]["snapshots"]
+        t=parse(row["frozen_at"]);snapshot=observed_snapshot(row["artifact"]["snapshots"],t)
         context=contexts(snapshot,previous if prior_time and t-prior_time<=timedelta(days=3) else None)
         previous=snapshot;prior_time=t
         if not context:continue
