@@ -15,6 +15,8 @@ from app.services.market_replay_service import simulate,thesis,WARMUP
 from app.services.model_evidence_service import get_evidence
 from app.services.rl_research_service import get_model as get_rl
 from app.services.strategy_lab_service import STRATEGIES,metrics
+from app.services import academy_intermarket as intermarket,continuous_learning_service as sequential
+from app.services.continuous_learning_service import digest
 
 MODEL="price-academy-v1"
 MIN_HISTORY=800
@@ -72,6 +74,9 @@ async def refresh_academy(asset_filter=None):
     for asset in ([asset_filter] if asset_filter else ASSET_SYMBOLS):
         try:
             existing=db.table("adaptive_model_runs").select("id").eq("asset",asset).eq("model_version",MODEL).limit(1).execute().data
+            # Peer curriculum is independently frozen once adequate historical
+            # alignment exists, regardless of the original price experiment.
+            await refresh_intermarket(asset,db,now)
             if existing:continue
             bars=clean_bars(await get_stored_bars(asset),now)[-1600:]
             if len(bars)<MIN_HISTORY:continue
@@ -86,7 +91,31 @@ async def refresh_academy(asset_filter=None):
     clear_cache()
     return {"experiments_written":written,"asset_errors":errors}
 
-def curriculum(experiment,forward,rl,peer_count):
+def peer_rows(db,asset):
+    from app.services.ict_workspace_service import PEERS
+    out=[]
+    for offset in range(0,1600,500):
+        rows=db.table("ict_peer_prices").select("date,close").eq("asset",asset).eq("symbol",PEERS[asset]).order("date",desc=True).range(offset,min(offset+499,1599)).execute().data
+        out.extend(rows)
+        if len(rows)<500:break
+    return out
+
+def stored_intermarket(db,asset):
+    rows=db.table("adaptive_model_runs").select("metrics").eq("asset",asset).eq("model_version",intermarket.VERSION).order("run_date").limit(1).execute().data
+    return rows[0]["metrics"] if rows else None
+
+async def refresh_intermarket(asset,db,now):
+    if await asyncio.to_thread(stored_intermarket,db,asset):return
+    bars=clean_bars(await get_stored_bars(asset),now)[-1600:]
+    peers=await asyncio.to_thread(peer_rows,db,asset)
+    result=await asyncio.to_thread(intermarket.fit,bars,peers)
+    if result["state"]!="evaluated":return
+    await asyncio.to_thread(lambda:db.table("adaptive_model_runs").upsert({"asset":asset,"model_version":intermarket.VERSION,"run_date":now.date().isoformat(),"observation_date":bars[-1]["datetime"],"training_samples":result["training_examples"],"validation_samples":result["holdout_examples"],"parameters":{"policy":result["policy"]},"metrics":result,"forecast":"neutral","probability":None},on_conflict="asset,model_version,run_date",ignore_duplicates=True).execute())
+
+def sequential_pass(report):
+    return any((r.get("forward") or {}).get("status")=="review_required" and (r.get("forward") or {}).get("steps",0)>=30 and bool((r.get("forward") or {}).get("evaluation_hash")) for r in (report or {}).get("history",[]))
+
+def curriculum(experiment,forward,rl,peer_count,peer=None,sequence=None,reviewed=False):
     s=(experiment or {}).get("skills",{})
     # These gates report observed capabilities, not a claim of mastery.
     raw=[
@@ -95,11 +124,11 @@ def curriculum(experiment,forward,rl,peer_count):
       (s.get("liquidity_targets",0)>0,"At least one mapped target in development sample"),
       (s.get("arrays",0)>0 and s.get("strong_displacement",0)>0,"Observed confirmed arrays and strong displacement"),
       (all(s.get("timeframes",{}).get(k) is not None for k in ("weekly","monthly")),"Weekly and monthly coverage"),
-      (False,"Historical intermarket training is not yet available; current peer count "+str(peer_count)),
+      (bool(peer and peer.get("state")=="evaluated"),"Matched historical peer examples: "+str((peer or {}).get("examples",0))+" / "+str(intermarket.MIN_MATCHED)+"; frozen later holdout: "+str((peer or {}).get("holdout_examples",0))+"; stored peer observations: "+str(peer_count)),
       (bool(experiment and any(x["closed"]>=MIN_TRADES for x in experiment["development"].values())),"At least 20 completed costed development trades"),
       (bool(experiment and experiment["holdout_gate"]),"Frozen strategy passes holdout trade count, positive net return and drawdown gate"),
-      (False,"Sequential RL remains experimental; prospective sequential policy evaluation required"),
-      (False,"Independent review required; primary forward windows "+str(forward.get("non_overlapping",0))+"/"+str(forward.get("minimum_windows",60)))
+      (sequential_pass(sequence),"Matured sequential policy cohorts: "+str((sequence or {}).get("forward_cohorts",0))+"; forward steps: "+str((sequence or {}).get("forward_steps",0))+"; positive costed forward evidence and drawdown gate required"),
+      (bool(reviewed and forward.get("status")=="review_required" and sequential_pass(sequence)),"Independent review required; primary forward windows "+str(forward.get("non_overlapping",0))+"/"+str(forward.get("minimum_windows",60))+"; review recorded: "+str(reviewed))
     ]
     stages=[];blocked=False
     for i,((name,goal),(passed,requirement)) in enumerate(zip(CURRICULUM,raw),1):
@@ -116,9 +145,27 @@ async def get_academy(asset):
     experiment=snapshot["metrics"] if snapshot else None
     forward=await get_evidence(asset)
     rl=await get_rl(asset)
-    from app.services.ict_workspace_service import PEERS
-    peer=db.table("ict_peer_prices").select("date").eq("asset",asset).eq("symbol",PEERS[asset]).limit(500).execute().data
-    stages=curriculum(experiment,forward,rl,len(peer))
+    peers=await asyncio.to_thread(peer_rows,db,asset)
+    peer=await asyncio.to_thread(stored_intermarket,db,asset)
+    sequence=await sequential.get_learning(asset)
+    reviewed=await asyncio.to_thread(review_status,db,asset,forward,sequence)
+    stages=curriculum(experiment,forward,rl,len(peers),peer,sequence,reviewed)
     return {"asset":asset,"version":MODEL,"snapshot":snapshot,"stages":stages,
             "completed_levels":sum(s["status"]=="passed" for s in stages),"forward":forward,
-            "rl":rl,"automatic_promotion":False,"methodology":"Autonomous scheduled experiment and evidence-based curriculum gates. Later stages remain locked until earlier prerequisites pass. The experiment is frozen per version; additional unseen data and a new version are required to retune. No automatic live policy changes."}
+            "rl":rl,"intermarket":peer,"sequential":{k:sequence.get(k) for k in ("forward_cohorts","forward_steps","prospective_bars_required")},"reviewed":reviewed,"automatic_promotion":False,"methodology":"Autonomous scheduled experiment and evidence-based curriculum gates. Later stages remain locked until earlier prerequisites pass. The experiment is frozen per version; additional unseen data and a new version are required to retune. No automatic live policy changes."}
+
+REVIEW_VERSION="academy-independent-review-v1"
+def evidence_fingerprint(forward,sequence):
+    return digest({"forward":{k:forward.get(k) for k in ("model_version","non_overlapping","candidate_mean_net_pct","baseline_mean_net_pct","descriptive_lower_bound_pct","status")},"sequential":[{"id":r.get("id"),"hash":(r.get("forward") or {}).get("evaluation_hash")} for r in sequence.get("history",[]) if (r.get("forward") or {}).get("status")=="review_required"]})
+def review_status(db,asset,forward,sequence):
+    if forward.get("status")!="review_required" or not sequential_pass(sequence):return False
+    rows=db.table("adaptive_model_runs").select("parameters").eq("asset",asset).eq("model_version",REVIEW_VERSION).order("run_date",desc=True).limit(1).execute().data
+    return bool(rows and rows[0]["parameters"].get("evidence_hash")==evidence_fingerprint(forward,sequence))
+
+async def record_review(asset,note):
+    forward=await get_evidence(asset);sequence=await sequential.get_learning(asset)
+    if forward.get("status")!="review_required" or not sequential_pass(sequence):raise ValueError("IndependentEvidenceNotMatured")
+    db=get_supabase();now=datetime.now(timezone.utc)
+    result=await asyncio.to_thread(lambda:db.table("adaptive_model_runs").upsert({"asset":asset,"model_version":REVIEW_VERSION,"run_date":now.date().isoformat(),"observation_date":now.date().isoformat(),"training_samples":0,"validation_samples":forward["non_overlapping"],"parameters":{"evidence_hash":evidence_fingerprint(forward,sequence),"note":note.strip()},"metrics":{"reviewed":True,"automatic_promotion":False},"forecast":"neutral","probability":None},on_conflict="asset,model_version,run_date",ignore_duplicates=True).execute())
+    clear_cache()
+    return {"state":"review_recorded" if result.data else "already_reviewed_today","automatic_promotion":False}
