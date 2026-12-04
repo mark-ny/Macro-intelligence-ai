@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Maximize2, MessageCircle, Send, Trash2, X } from "lucide-react";
 
 import { useChat } from "@/lib/useChat";
+import {AnalystReply} from "@/components/chat/AnalystReply";
 
 const SUGGESTIONS = [
   "What's the AI decision on gold right now?",
@@ -42,7 +43,7 @@ export function ChatWidget() {
       {open && (
         <div className="fixed bottom-20 right-4 z-50 flex h-[28rem] w-[calc(100vw-2rem)] max-w-sm flex-col rounded border border-border bg-panel shadow-xl sm:right-6">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <span className="font-display text-sm font-medium text-ink">AI Assistant</span>
+            <span className="font-display text-sm font-medium text-ink">Research Assistant</span>
             <div className="flex items-center gap-3">
               <Link href="/assistant" aria-label="Open full assistant page" className="text-muted hover:text-ink">
                 <Maximize2 size={15} aria-hidden="true" />
@@ -95,7 +96,7 @@ export function ChatWidget() {
                     m.role === "user" ? "bg-gold/10 text-ink" : "bg-bg text-ink"
                   }`}
                 >
-                  {m.content}
+                  {m.role==="assistant"?<AnalystReply text={m.content}/>:<span className="whitespace-pre-wrap break-words">{m.content}</span>}
                 </div>
               </div>
             ))}

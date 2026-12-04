@@ -1,0 +1,64 @@
+"""Private Telegram assistant adapter. Shared chat engine, bounded context and durable update dedup."""
+import asyncio,time
+from collections import deque
+from datetime import datetime,timezone
+from app.database import get_supabase
+from app.services import chat_service
+from app.services.telegram_alert_service import telegram_send
+from app.services.signal_lifecycle_service import destination_hash
+
+LOCK=asyncio.Lock()
+HITS=deque()
+HISTORY=[]
+SCOPE=None
+LAST=0.
+def claim(key):
+    return bool(get_supabase().table("telegram_alert_deliveries").upsert(
+        {"alert_key":key,"asset":"TEST","payload":{"kind":"assistant_reply"},"status":"sending"},
+        on_conflict="alert_key",ignore_duplicates=True).execute().data)
+def finish(key,status,error,mid):
+    get_supabase().table("telegram_alert_deliveries").update(
+        {"status":status,"error_code":error,"message_id":mid,"finished_at":datetime.now(timezone.utc).isoformat()}
+    ).eq("alert_key",key).eq("status","sending").execute()
+
+def briefing(text):
+    # Telegram plain text (no parse_mode); format without injecting HTML/Markdown.
+    s=text.strip().replace("\r\n","\n")
+    return "MACRO INTELLIGENCE AI\nResearch assistant\n────────────────────\n\n"+s[:3800]
+
+async def answer(key,token,chat,question):
+    global SCOPE,LAST
+    if LOCK.locked():
+        body=briefing("An analysis is in progress. Please send your question again after the current response.")
+    else:
+        async with LOCK:
+            t=time.monotonic();scope=destination_hash(token,chat)
+            if SCOPE!=scope or t-LAST>1800:
+                HISTORY.clear();HITS.clear();SCOPE=scope
+            LAST=t
+            if question=="/clear":
+                HISTORY.clear();body=briefing("Conversation cleared. Your next question starts a new research session.")
+            else:
+                while HITS and t-HITS[0]>=3600:HITS.popleft()
+                if len(HITS)>=10 or HITS and t-HITS[-1]<15:
+                    body=briefing("Request limit reached. The shared AI service has a limited free quota; please try again later.")
+                else:
+                    HITS.append(t)
+                    message={"role":"user","content":question}
+                    try:
+                        reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-10:],message],private=True),timeout=55)
+                        body=briefing(reply)
+                        HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
+                    except chat_service.ChatNotConfigured:body=briefing("Assistant unavailable. The server AI configuration needs attention.")
+                    except chat_service.ChatRateLimited:body=briefing("Assistant quota reached. Existing market reports remain available through /status and /signals.")
+                    except asyncio.TimeoutError:body=briefing("The analysis exceeded its response deadline. Please ask a narrower question.")
+                    except Exception:body=briefing("Analysis temporarily unavailable. No current market conclusions can be verified.")
+    status,error,mid=await telegram_send(token,chat,body)
+    await asyncio.to_thread(finish,key,status,error,mid)
+
+async def accept(update_id,token,chat,question,background=None):
+    if not isinstance(question,str) or not 1<=len(question.strip())<=2000:return
+    key="assistant:"+destination_hash(token,chat)[:16]+":"+str(update_id)
+    if not await asyncio.to_thread(claim,key):return
+    if background is not None:background.add_task(answer,key,token,chat,question.strip())
+    else:await answer(key,token,chat,question.strip())

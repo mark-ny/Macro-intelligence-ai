@@ -3,13 +3,13 @@ import {useState,useEffect,useCallback} from "react";
 import Link from "next/link";
 import {createClient} from "@/lib/supabase/client";
 import BrokerResearchTools from "./BrokerResearchTools";
-import {PriceChart} from "../ict-workspace/PriceChart";
+import {PriceChart,type FormingBar} from "../ict-workspace/PriceChart";
 import type {IctWorkspace} from "@/lib/apiClient";
 const BASE=process.env.NEXT_PUBLIC_API_URL??"http://localhost:8000";
 const frames=["M1","M5","M15","M30","H1","H4","D1","W1","MN1"] as const;
 type Frame=typeof frames[number];
 type Quote={bid:number;ask:number;spread:number;timestamp:string;age_seconds:number;fresh:boolean};
-type Stream={state:string;diagnostic:string|null;quotes:Record<string,Quote>};
+type Stream={state:string;diagnostic:string|null;quotes:Record<string,Quote>;forming?:Record<string,Partial<Record<Frame,FormingBar>>>};
 type Job={symbol:string;timeframe:string;status:string;target_start:string;cursor_at:string;last_result:Record<string,unknown>};
 type Status={configured:boolean;enabled:boolean;stream_enabled:boolean;history_enabled:boolean;symbols:string[];stream:Stream;jobs:Job[]};
 type History={symbol:string;timeframe:string;bars:IctWorkspace["bars"];job:Job|null};
@@ -32,7 +32,8 @@ export default function BrokerTerminal(){
  const refreshStatus=useCallback(async()=>{const s:Status=await (await request("status")).json();setStatus(s);setSymbol(v=>s.symbols.includes(v)?v:s.symbols[0]??"");},[]);
  useEffect(()=>{
    const controller=new AbortController();
-   request("status","GET",controller.signal)
+   let pending=false;
+   const load=()=>{if(pending||document.hidden)return;pending=true;request("status","GET",controller.signal)
      .then(response=>response.json())
      .then((s:Status)=>{
        if(controller.signal.aborted)return;
@@ -41,8 +42,9 @@ export default function BrokerTerminal(){
      })
      .catch(e=>{
        if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:"Broker status unavailable");
-     });
-   return()=>controller.abort();
+     }).finally(()=>{pending=false})};
+   load();const timer=setInterval(load,60000);document.addEventListener("visibilitychange",load);
+   return()=>{controller.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
  },[]);
  useEffect(()=>{
    if(!status?.configured)return;
@@ -53,8 +55,8 @@ export default function BrokerTerminal(){
  },[status?.configured]);
  const selected=symbol?new URLSearchParams({symbol,timeframe:frame}).toString():"";
  useEffect(()=>{if(!selected||!status?.configured)return;const ctl=new AbortController();
-   const load=async()=>{try{const h=await (await request("candles?"+selected,"GET",ctl.signal)).json();if(!ctl.signal.aborted)setHistory(h)}catch(e){if(!ctl.signal.aborted)setNotice(e instanceof Error?e.message:"Stored candles unavailable")}};
-   void load();const timer=setInterval(load,30000);return()=>{ctl.abort();clearInterval(timer)};
+   let pending=false;const load=async()=>{if(pending||document.hidden)return;pending=true;try{const h=await (await request("candles?"+selected,"GET",ctl.signal)).json();if(!ctl.signal.aborted)setHistory(h)}catch(e){if(!ctl.signal.aborted)setNotice(e instanceof Error?e.message:"Stored candles unavailable")}finally{pending=false}};
+   void load();const timer=setInterval(load,20000);document.addEventListener("visibilitychange",load);return()=>{ctl.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
  },[selected,status?.configured]);
  useEffect(()=>{
    if(!status?.configured||!status.stream_enabled)return;
@@ -106,10 +108,10 @@ export default function BrokerTerminal(){
  </section>
  <section className="rounded-xl border border-border bg-panel p-4"><div className="flex flex-wrap items-center gap-2"><select aria-label="Broker instrument" value={symbol} disabled={busy} onChange={e=>setSymbol(e.target.value)} className={btn}><option value="">Select configured symbol</option>{status?.symbols.map(s=><option key={s} value={s}>{s}</option>)}</select>{frames.map(f=><button key={f} className={btn+(frame===f?" text-gold border-gold":"")} disabled={busy} onClick={()=>setFrame(f)}>{f}</button>)}</div>
  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{[["Bid",fmt(quote?.bid)],["Ask",fmt(quote?.ask)],["Spread (price units)",fmt(quote?.spread)],["Stream",streamError?"Reconnecting":quote?.fresh?"Fresh quote":stream?.state??"Unavailable"]].map(([label,value])=><div key={label} className="rounded border border-border bg-bg p-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 font-mono text-sm">{value}</p></div>)}</div><p className="mt-2 text-xs text-muted">Quote time: {quote?.timestamp??"—"} · {quote&&!quote.fresh?"Stale; not executable":stream?.diagnostic??"Bid/ask observations, not orders."}</p>
- <div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} liveQuote={quote?.fresh?quote.bid:null}/></div><p className="mt-2 text-xs text-muted">M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid line is separate from broker-confirmed completed historical bars. No synthetic candle is saved or used for training. Daily and longer candles have a conservative completion buffer.</p>
+ <div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} mt5 liveQuote={quote?.fresh?quote.bid:null} forming={quote?.fresh?stream?.forming?.[symbol]?.[frame]??null:null}/></div><p className="mt-2 text-xs text-muted">M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid ticks form a provisional candle automatically. Completed broker candles replace it; provisional candles are never stored or trained on. The viewed timeframe syncs automatically. Daily and longer candles have a conservative completion buffer.</p>
  <div className="mt-3 flex flex-wrap gap-2"><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("recent")}>Sync recent candles</button><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("backfill")}>Download next history window</button></div>
  <p className="mt-2 text-xs text-muted">{current?.bars.length??0} recent completed bars displayed · History cursor {current?.job?.cursor_at??"not started"} · {current?.job?.status??"pending setup"}</p></section>
  <BrokerResearchTools key={symbol} symbol={symbol}/>
- <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Backfills are bounded and resumable; partial windows do not advance the cursor. Native Gold learning uses a separate research dataset in the Gold AI lab.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
+ <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Scheduled backfills run without user interaction, are bounded and resumable; partial windows do not advance the cursor. Native Gold learning uses a separate research dataset in the Gold AI lab.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
  </div>
 }

@@ -92,6 +92,11 @@ jobs:
               for key in ("incumbent_nonzero_weights","replay_nonzero_weights","replay_training_updates","trained_bars"):show(key,audit.get(key))
               for key,v in data.get("collection",{}).get("fields",{}).items():
                   if key in ("funding","open-interest","long-short","liquidations","clusters"):show(key,v)
+          if sys.argv[1] == "telegram/assistant-connection":
+              print("assistant_enabled:",data.get("assistant_enabled") is True)
+              if data.get("state") in ("registered","registration_required","private_destination_or_secret_required","different_webhook","webhook_check_failed","webhook_check_unavailable","registration_failed","registration_unconfirmed"):
+                  print("telegram_connection_state:",data["state"])
+              if data.get("state") in ("webhook_check_failed","webhook_check_unavailable","registration_failed","registration_unconfirmed"):sys.exit("Telegram connection check failed")
           if failed(data):
               # Print only validated short identifier keys and exception class names.
               # Never print arbitrary upstream response text or URLs.
@@ -113,9 +118,20 @@ jobs:
               sys.exit("Refresh module " + sys.argv[1] + " reported provider/module errors")
           PY
           }
-          # Price history is the only raw directional prerequisite.
-          refresh market-data || { echo "::error::Market price refresh failed; directional refresh stopped"; exit 1; }
+          # Independent private feeds and Telegram connection must not depend on
+          # public QQQ/spot or macro-provider refresh succeeding.
           failed=0
+          refresh telegram/assistant-connection || failed=1
+          refresh broker-data || failed=1
+          refresh broker-data/learning || failed=1
+          if refresh marginpad; then
+            refresh marginpad/learning || failed=1
+            refresh marginpad/validation || failed=1
+          else failed=1; fi
+          refresh marginpad/derivatives || failed=1
+          refresh marginpad/readiness || failed=1
+          # Public price history is the raw directional prerequisite.
+          refresh market-data || { echo "::error::Market price refresh failed; public directional refresh stopped"; exit 1; }
           alert_ready=1
           intraday_ready=1
           for module in treasury rates dxy news macro-indicators intelligence/institutional intelligence/intraday; do
@@ -139,14 +155,6 @@ jobs:
           for module in lab/strategies lab/academy/XAUUSD lab/academy/NQ lab/continuous-learning/XAUUSD lab/continuous-learning/NQ lab/intraday-learning/XAUUSD lab/intraday-learning/NQ; do
             refresh "$module" || failed=1
           done
-          refresh broker-data || failed=1
-          refresh broker-data/learning || failed=1
-          if refresh marginpad; then
-            refresh marginpad/learning || failed=1
-            refresh marginpad/validation || failed=1
-          else failed=1; fi
-          refresh marginpad/derivatives || failed=1
-          refresh marginpad/readiness || failed=1
           exit "$failed"
       - name: Record refresh result
         if: always()

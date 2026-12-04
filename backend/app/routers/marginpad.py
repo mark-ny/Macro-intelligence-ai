@@ -13,6 +13,8 @@ async def status():
     return await asyncio.to_thread(mp.status)
 @router.get("/admin/candles",dependencies=[Depends(verify_admin)])
 async def candles(frame:Frame="M15"):
+    from app.services import terminal_live_service as live
+    live.touch("nasdaq",frame)
     return {"symbol":mp.symbol(),"frame":frame,"bars":await asyncio.to_thread(mp.rows,frame,600)}
 @router.get("/admin/discover",dependencies=[Depends(verify_admin)])
 async def discover():
@@ -74,3 +76,8 @@ async def readiness():
     audit=(latest[0].get("historical") or {}).get("learning_audit",{}) if latest else {}
     return {"state":"checked","connection":connection,"coverage":stored.get("counts",{}),
         "learning":{"cohorts":len(latest),"audit":audit},"asset_errors":{}}
+
+@router.get("/admin/live-chart",dependencies=[Depends(verify_admin)])
+async def live_chart(frame:Frame="M15"):
+    from app.services import terminal_live_service as live
+    return live.snapshot("nasdaq",frame)

@@ -6,7 +6,10 @@ from websockets.asyncio.client import connect
 from app.config import get_settings
 from app.services import tickerall_service as feed
 
+from app.services.forming_candles import FormingCandles
+
 QUOTES={}
+FORMING=FormingCandles()
 STATE={"state":"disabled","diagnostic":None}
 TASK=None
 def ingest(frame,account_id,allowed,received):
@@ -18,6 +21,7 @@ def ingest(frame,account_id,allowed,received):
     symbol=frame["symbol"];old=QUOTES.get(symbol)
     if old and t<feed.parse(old["timestamp"]):return False
     QUOTES[symbol]={"symbol":symbol,"timestamp":t.isoformat(),"received_at":received.isoformat(),"bid":bid,"ask":ask,"spread":ask-bid}
+    FORMING.ingest(symbol,t,bid,received)
     return True
 
 def snapshot():
@@ -26,12 +30,12 @@ def snapshot():
     for k,v in QUOTES.items():
         age=max(0,(now-feed.parse(v["timestamp"])).total_seconds())
         quotes[k]={**v,"age_seconds":round(age,1),"fresh":age<=30 and STATE["state"]=="subscribed"}
-    return {**STATE,"checked_at":now.isoformat(),"quotes":quotes}
+    return {**STATE,"checked_at":now.isoformat(),"quotes":quotes,"forming":FORMING.snapshot(now) if STATE["state"]=="subscribed" else {}}
 
 async def run():
     delay=2
     while True:
-        QUOTES.clear();STATE.update(state="connecting",diagnostic=None)
+        QUOTES.clear();FORMING.clear();STATE.update(state="connecting",diagnostic=None)
         try:
             s=get_settings()
             info=await feed.discover();allowed=set(feed.symbols())

@@ -244,5 +244,16 @@ async def scheduled():
         if operation=="recent":result=await recent(symbol,frame)
         elif operation=="repair":result=await repair_recent_gap(symbol,frame,slot//8)
         else:result=await backfill(symbol,frame)
-        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts}
+        # Bootstrap missing native training frames in additional bounded windows.
+        # Stop on a provider error and respect persisted backfill cursors/floors.
+        bootstrap=[]
+        if len(syms)==1 and not result.get("asset_errors"):
+            missing=sorted((f for f in LEARNING_FRAMES if counts.get(f,0)<LEARNING_TARGETS[f] and states.get(f) not in ("floor","complete") and f!=frame),key=lambda f:counts.get(f,0)/LEARNING_TARGETS[f])
+            for f in missing[:2]:
+                extra=await backfill(symbol,f)
+                bootstrap.append({"timeframe":f,**extra})
+                if extra.get("asset_errors"):break
+        errors={**result.get("asset_errors",{})}
+        for extra in bootstrap:errors.update(extra.get("asset_errors",{}))
+        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"asset_errors":errors}
     except FeedError as exc:return {"state":"blocked","asset_errors":{"tickerall":str(exc)}}

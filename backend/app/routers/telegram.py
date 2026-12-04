@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends,Request,Header,HTTPException
+from fastapi import APIRouter,Depends,Request,Header,HTTPException,BackgroundTasks
 import json
 from app.deps import verify_admin,verify_refresh_token
 from app.services import telegram_alert_service as alerts
@@ -40,7 +40,7 @@ async def register_webhook():
     return await register_webhook()
 
 @router.post("/webhook")
-async def webhook(request:Request,x_telegram_bot_api_secret_token:str=Header(default="")):
+async def webhook(request:Request,background:BackgroundTasks,x_telegram_bot_api_secret_token:str=Header(default="")):
     from app.services.telegram_management_service import webhook_allowed,handle_command
     if not webhook_allowed(x_telegram_bot_api_secret_token):raise HTTPException(401,"Unauthorized webhook")
     chunks=[];size=0
@@ -50,7 +50,7 @@ async def webhook(request:Request,x_telegram_bot_api_secret_token:str=Header(def
         chunks.append(chunk)
     try:update=json.loads(b"".join(chunks))
     except (ValueError,UnicodeDecodeError):raise HTTPException(400,"Invalid payload") from None
-    return await handle_command(update)
+    return await handle_command(update,background)
 
 
 @router.post("/nasdaq-validation/refresh",dependencies=[Depends(verify_refresh_token)])
@@ -63,3 +63,13 @@ async def nasdaq_validation_status():
     import asyncio
     from app.services import nasdaq_policy_ledger as ledger
     return await asyncio.to_thread(ledger.report)
+
+@router.get("/admin/assistant-status",dependencies=[Depends(verify_admin)])
+async def assistant_status():
+    from app.services.telegram_management_service import connection_check
+    return await connection_check()
+
+@router.post("/assistant-connection/refresh",dependencies=[Depends(verify_refresh_token)])
+async def assistant_connection():
+    from app.services.telegram_management_service import connection_check
+    return await connection_check(register_missing=True)

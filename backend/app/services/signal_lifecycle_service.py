@@ -98,7 +98,7 @@ def advance(state,rows,now):
 
 def event_message(signal,event):
     title=event["code"].replace("_"," ").upper()
-    text=f"MACRO INTELLIGENCE AI | {title}\n{signal['instrument']} | {signal['direction'].upper()}\nObserved interval end: {event['at']}"
+    text=f"MACRO INTELLIGENCE AI\nOpportunity lifecycle update\n────────────────────\n\n{title}\n{signal['instrument']} | {signal['direction'].upper()}\n\n• Observed interval end: {event['at']}"
     if event["price"] is not None:text+=f"\nReference level: {event['price']:.2f}"
     if event["code"]=="break_even_review":text+="\nReview protective stop near entry after TP1; costs/spread may make this a loss. No order was changed."
     return text+"\nPrice-level observation only. No broker fill or realized profit is confirmed. Check your own position and current price."

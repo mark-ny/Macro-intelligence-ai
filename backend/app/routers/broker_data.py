@@ -23,6 +23,8 @@ async def discover():
 
 @router.get("/admin/candles",dependencies=[Depends(verify_admin)])
 async def candles(symbol:str=Query(min_length=1,max_length=80),timeframe:Frame="M15"):
+    from app.services import terminal_live_service as live
+    if symbol==get_settings().tickerall_gold_symbol.strip():live.touch("gold",timeframe)
     try:return await asyncio.to_thread(feed.history,symbol,timeframe)
     except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
 
