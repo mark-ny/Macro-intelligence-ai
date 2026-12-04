@@ -108,15 +108,19 @@ def evaluate(data,bars,q,start,end):
       "candidate_drawdown_pct":dd(returns),"baseline_drawdown_pct":dd(baseline),"loss_reasons":losses,
       "resampling":block_bootstrap(returns)}
 REPLAY_VERSION="native-q-experience-replay-v1"
-def replay_fit(data,bars,end):
+def replay_fit(data,bars,end,shape=SHAPE,prioritized=False):
     """Separate research challenger: bounded historical transition memory.
 
     Only the supplied prefix is used, including in the replay updates.
     Oversample observed negative rewards for research, not causal diagnosis.
     Gaps are charged at the next observed close, never an invented exit.
     """
-    prices,stamps,states,gates=data;q=np.zeros(SHAPE);rng=np.random.default_rng(15182)
-    memory=deque(maxlen=512);adverse=deque(maxlen=256);gaps=0;updates=0
+    prices,stamps,states,gates=data;q=np.zeros(shape);rng=np.random.default_rng(15182)
+    memory=deque(maxlen=512);adverse=deque(maxlen=256);regimes={};gaps=0;updates=0
+    def td(item):
+        idx,reward,next_state,next_pos,next_gate=item
+        future=0 if next_state is None else max(float(q[next_state+(next_pos+1,j+1)]) for j in allowed(next_gate))
+        return reward+.95*future-q[idx]
     def learn(item):
         nonlocal updates
         idx,reward,next_state,next_pos,next_gate=item
@@ -136,17 +140,28 @@ def replay_fit(data,bars,end):
             gaps+=int(gap and pos!=0)
             item=(state+(pos+1,a+1),reward,None if terminal else states[i+1],a,gates[i+1])
             memory.append(item)
+            if prioritized:
+                key=(state[-1],gates[i]);regimes.setdefault(key,deque(maxlen=96)).append(item)
             if reward<0:adverse.append(item)
             learn(item)
             # Periodic tiny batches keep CPU/RAM bounded on free hosting.
             if i%16==0 and len(memory)>=16:
                 sample=list(memory);bad=list(adverse)
-                for _ in range(4):learn(sample[int(rng.integers(len(sample)))])
+                if prioritized:
+                    # Small candidate tournaments prioritize large absolute TD
+                    # error; a stratified regime sample retains older examples.
+                    for _ in range(3):
+                        choices=[sample[int(rng.integers(len(sample)))] for _ in range(4)]
+                        learn(max(choices,key=lambda x:abs(td(x))))
+                    keys=sorted(regimes);group=regimes[keys[int(rng.integers(len(keys)))]]
+                    learn(group[int(rng.integers(len(group)))])
+                else:
+                    for _ in range(4):learn(sample[int(rng.integers(len(sample)))])
                 for _ in range(min(2,len(bad))):learn(bad[int(rng.integers(len(bad)))])
             pos=a
     return q,{"version":REPLAY_VERSION,"memory_limit":512,"adverse_memory_limit":256,
         "training_updates":updates,"negative_buffer_count":len(adverse),"training_gap_exposures":gaps,
-        "training_bars":end,"selection":"fixed_challenger_not_promoted"}
+        "training_bars":end,"prioritized":prioritized,"retained_regimes":len(regimes),"selection":"fixed_challenger_not_promoted"}
 
 def challenger_comparison(data,bars,q,incumbent,start,end,meta):
     result=evaluate(data,bars,q,start,end)

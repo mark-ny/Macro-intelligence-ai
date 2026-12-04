@@ -27,6 +27,9 @@ async def notify(candidate=None,event=None):
     fingerprint=destination_hash(token,chat)[:16];scope=feed.dataset()[:12]
     if candidate:
         if feed.now()>=feed.parse(candidate["expires_at"]) or not candidate.get("accuracy_gate"):return
+        from app.services.research_news_guard import check
+        if not (await check(feed.now()))["allowed"]:return
+        if feed.now()>=feed.parse(candidate["expires_at"]):return
         key="broker-gold:v1:"+scope+":"+paper.setup_key(candidate)+":"+fingerprint
         body=(f"MACRO INTELLIGENCE AI\nGold · MT5 research alert\n────────────────────\n\n{learning.symbol()} · {candidate['direction'].upper()} · {candidate['model']}\n"
               f"\nKEY LEVELS\n• Observed bid/ask: {candidate['bid']:.3f} / {candidate['ask']:.3f}\n• Reference {candidate['entry']:.3f}\n• SL {candidate['stop']:.3f}\n• TP {candidate['target']:.3f}\n\nEVIDENCE & RISK\n"

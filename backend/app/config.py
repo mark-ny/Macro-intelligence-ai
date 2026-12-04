@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
+    marginpad_validated_alerts_enabled: bool = False
     marginpad_api_key: str = ""
     marginpad_nasdaq_symbol: str = ""
     marginpad_history_enabled: bool = True
@@ -60,6 +61,8 @@ class Settings(BaseSettings):
     tickerall_enabled: bool = False
     tickerall_api_key: str = ""
     tickerall_account_id: str = ""
+    tickerall_auto_reconnect_enabled: bool = False
+    tickerall_demo_investor_password: str = ""
     tickerall_gold_symbol: str = ""
     tickerall_nasdaq_symbol: str = ""
     tickerall_nasdaq_research_enabled: bool = False

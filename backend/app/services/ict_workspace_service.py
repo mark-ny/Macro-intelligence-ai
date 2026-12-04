@@ -148,9 +148,9 @@ def provider_error(exc):
         return "HTTPStatus"+str(exc.response.status_code)
     return type(exc).__name__
 
-async def fetch_peer_bars(symbol,now):
+async def fetch_peer_bars(symbol,now,outputsize=180):
     """Retry one transient GET failure on a fresh connection; never retry quota or auth errors."""
-    params=daily_request_params(symbol,180,get_settings().twelvedata_api_key,now)
+    params=daily_request_params(symbol,outputsize,get_settings().twelvedata_api_key,now)
     for attempt in range(2):
         try:
             async with httpx.AsyncClient(timeout=20) as client:
@@ -177,9 +177,12 @@ async def refresh_peers():
         try:
             existing=db.table("ict_peer_prices").select("fetched_on").eq("asset",asset).eq("symbol",symbol).eq("fetched_on",today).limit(1).execute().data
             if existing:continue
-            bars=await fetch_peer_bars(symbol,now)
+            count=db.table("ict_peer_prices").select("date",count="exact").eq("asset",asset).eq("symbol",symbol).limit(1).execute().count or 0
+            # One wider historical request per day, not repeated hourly.
+            bars=await fetch_peer_bars(symbol,now,1500 if count<800 else 180)
             rows=[{"asset":asset,"symbol":symbol,"date":b["datetime"],"fetched_on":today,**{k:b[k] for k in ("open","high","low","close")}} for b in bars]
-            db.table("ict_peer_prices").upsert(rows,on_conflict="asset,date").execute();written+=len(rows)
+            for i in range(0,len(rows),250):
+                db.table("ict_peer_prices").upsert(rows[i:i+250],on_conflict="asset,date").execute();written+=len(rows[i:i+250])
         except Exception as exc:errors[asset]=provider_error(exc)
     clear_cache();return {"rows_written":written,"peer_errors":errors}
 

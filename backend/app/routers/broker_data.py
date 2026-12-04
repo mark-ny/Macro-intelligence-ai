@@ -14,7 +14,7 @@ Frame=Literal["M1","M5","M15","M30","H1","H4","D1","W1","MN1"]
 async def status():
     s=get_settings()
     return {"enabled":s.tickerall_enabled,"configured":feed.configured(),"history_enabled":s.tickerall_history_enabled,"stream_enabled":s.tickerall_stream_enabled,
-            "symbols":feed.symbols(),"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
+            "symbols":feed.symbols(),"recovery":feed.recovery_status(),"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
 
 @router.get("/admin/discover",dependencies=[Depends(verify_admin)])
 async def discover():

@@ -1,6 +1,6 @@
 from typing import Literal
 import asyncio
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
 from app.deps import verify_admin,verify_refresh_token
 from app.services import marginpad_service as mp,marginpad_learning as learning,marginpad_derivatives as derivatives,marginpad_context_learning as context,marginpad_validation as validation
 
@@ -81,3 +81,42 @@ async def readiness():
 async def live_chart(frame:Frame="M15"):
     from app.services import terminal_live_service as live
     return live.snapshot("nasdaq",frame)
+
+
+@router.get("/admin/paper",dependencies=[Depends(verify_admin)])
+async def paper_report():
+    from app.services import marginpad_paper as paper
+    return await asyncio.to_thread(paper.report)
+
+@router.get("/admin/radar",dependencies=[Depends(verify_admin)])
+async def research_radar():
+    from app.services import marginpad_paper as paper
+    return await asyncio.to_thread(paper.radar)
+
+@router.post("/paper/refresh",dependencies=[Depends(verify_refresh_token)])
+async def paper_refresh():
+    from app.services import marginpad_paper as paper
+    return await paper.refresh()
+
+
+@router.get("/admin/context-sequential",dependencies=[Depends(verify_admin)])
+async def context_sequential_report():
+    from app.services import marginpad_context_sequential as learner
+    return await asyncio.to_thread(learner.report)
+
+@router.post("/context-sequential/refresh",dependencies=[Depends(verify_refresh_token)])
+async def context_sequential_refresh():
+    from app.services import marginpad_context_sequential as learner
+    return await learner.refresh()
+
+
+@router.get("/admin/replay",dependencies=[Depends(verify_admin)])
+async def replay(index:int=Query(95,ge=95,le=2399)):
+    from app.services import marginpad_replay as service
+    return await asyncio.to_thread(service.replay,index)
+
+
+@router.get("/admin/research-report",dependencies=[Depends(verify_admin)])
+async def research_report():
+    from app.services import marginpad_research_report as service
+    return await asyncio.to_thread(service.report)

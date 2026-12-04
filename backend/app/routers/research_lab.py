@@ -143,3 +143,12 @@ async def shadow_review(asset:Literal["XAUUSD","NQ"],payload:ShadowReview):
     if len(payload.note.strip())<8 or (payload.operation=="select" and payload.cohort_id is None):raise HTTPException(422,"Complete review details")
     try:return review(asset,**payload.model_dump())
     except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+
+class AcademyReview(BaseModel):
+    note:str=Field(min_length=20,max_length=1000)
+
+@router.post("/admin/academy/{asset}/review",dependencies=[Depends(verify_admin)])
+async def academy_review(asset:Literal["XAUUSD","NQ"],payload:AcademyReview):
+    try:return await academy.record_review(asset,payload.note)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None

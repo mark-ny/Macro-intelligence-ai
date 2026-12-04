@@ -19,6 +19,7 @@ down.
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import asyncio
 
 from app.cache import clear_cache, ttl_cache
 from app.config import get_settings
@@ -57,14 +58,19 @@ async def _fetch_fred_series(series_id: str, days_back: int = 400) -> list[dict]
         "observation_start": start_date,
         "sort_order": "asc",
     }
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    for attempt in range(2):
         try:
-            response = await client.get(FRED_BASE_URL, params=params)
-        except httpx.HTTPError:
-            raise RuntimeError("FRED transport unavailable") from None
+            async with httpx.AsyncClient(timeout=15.0,follow_redirects=False) as client:
+                response = await client.get(FRED_BASE_URL, params=params)
+        except httpx.TransportError:
+            if attempt:raise RuntimeError("FRED transport unavailable") from None
+            await asyncio.sleep(1);continue
+        if response.status_code>=500 and not attempt:
+            await asyncio.sleep(1);continue
         if response.is_error:
             raise RuntimeError(f"FRED returned HTTP {response.status_code}")
         payload = response.json()
+        break
 
     return [
         {"date": obs["date"], "value": float(obs["value"])}

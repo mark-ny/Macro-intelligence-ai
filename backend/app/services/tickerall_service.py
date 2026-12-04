@@ -1,5 +1,5 @@
 """Private MT5 demo feed; GET-only provider client, no trading capability."""
-import asyncio
+import asyncio,time
 from datetime import datetime,timezone,timedelta
 from hashlib import sha256
 from math import isfinite
@@ -13,6 +13,11 @@ DAYS={"M1":7,"M5":30,"M15":180,"M30":90,"H1":365,"H4":730,"D1":1825,"W1":1825,"M
 WINDOW={"M1":1,"M5":3,"M15":7,"M30":14,"H1":30,"H4":90,"D1":180,"W1":365,"MN1":365}
 ORDER=("M15","M5","H1","H4","D1","M1","M30","W1","MN1")
 LOCK=asyncio.Lock()
+RECONNECT_LOCK=asyncio.Lock()
+RECOVERY={"state":"idle","next_attempt":0.,"failures":0}
+def recovery_status():
+    s=get_settings()
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":max(0,int(RECOVERY["next_attempt"]-time.monotonic()))}
 class FeedError(Exception):pass
 def now():return datetime.now(timezone.utc)
 def iso(t):return t.isoformat()
@@ -48,12 +53,50 @@ async def get(path,params=None):
                 await asyncio.sleep(1)
     except FeedError:raise
     except Exception as exc:raise FeedError(type(exc).__name__) from None
-async def account(require_hot=True):
+async def roster_account():
     rows=await get("/v1/accounts")
     if not isinstance(rows,list):raise FeedError("InvalidAccountRoster")
     a=next((x for x in rows if isinstance(x,dict) and x.get("id")==get_settings().tickerall_account_id),None)
     if not a or a.get("isDemo") is not True or a.get("broker")!="mt5":raise FeedError("VerifiedMT5DemoRequired")
-    if require_hot and a.get("hot") is not True:raise FeedError("BrokerSessionCold")
+    return a
+
+async def recover():
+    s=get_settings()
+    if not getattr(s,"tickerall_auto_reconnect_enabled",False) or not getattr(s,"tickerall_demo_investor_password",""):
+        RECOVERY["state"]="credential_or_opt_in_required";raise FeedError("BrokerSessionCold")
+    async with RECONNECT_LOCK:
+        a=await roster_account()
+        if a.get("hot") is True:
+            RECOVERY.update(state="connected",failures=0,next_attempt=0.)
+            return a
+        if time.monotonic()<RECOVERY["next_attempt"]:raise FeedError("BrokerReconnectCooldown")
+        # A POST can have succeeded even if its response was lost. No
+        # immediate retry; the next attempt first rereads the verified roster.
+        RECOVERY.update(state="reconnecting",next_attempt=time.monotonic()+300)
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=8),follow_redirects=False) as client:
+                resp=await client.post(BASE+path("reconnect"),headers={"Authorization":"Bearer "+s.tickerall_api_key},json={"password":s.tickerall_demo_investor_password})
+            if resp.status_code in (401,403):
+                RECOVERY.update(state="credential_rejected",next_attempt=time.monotonic()+3600)
+                raise FeedError("BrokerReconnectCredentialRejected")
+            if resp.status_code not in (200,202):raise FeedError("BrokerReconnectHTTP"+str(resp.status_code))
+            for _ in range(3):
+                a=await roster_account()
+                if a.get("hot") is True:
+                    RECOVERY.update(state="connected",failures=0,next_attempt=0.)
+                    return a
+                await asyncio.sleep(2)
+            raise FeedError("BrokerReconnectNotConfirmed")
+        except asyncio.CancelledError:raise
+        except Exception as exc:
+            RECOVERY["failures"]+=1
+            if RECOVERY["state"]!="credential_rejected":
+                RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+min(3600,300*2**min(RECOVERY["failures"],4)))
+            raise FeedError(str(exc) if isinstance(exc,FeedError) else "BrokerReconnectUnconfirmed") from None
+
+async def account(require_hot=True):
+    a=await roster_account()
+    if require_hot and a.get("hot") is not True:a=await recover()
     return {"demo":True,"broker":"mt5","hot":a.get("hot") is True}
 async def discover():
     a=await account();data=await get(path("symbols"));names=data.get("symbols")
