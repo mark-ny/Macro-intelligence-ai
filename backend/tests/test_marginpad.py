@@ -50,7 +50,7 @@ def test_context_reward_weights_are_real_and_separate():
     snapshots=[];prices=[]
     for i in range(70):
         t=T+timedelta(days=i)
-        snapshots.append({"frozen_at":t.isoformat(),"artifact":{"snapshots":{"long-short":{"state":"observed","values":{"btc_long_pct":80}},"liquidations":{"state":"observed","values":{"btc_long_usd":100,"btc_short_usd":1}}}}})
+        snapshots.append({"frozen_at":t.isoformat(),"artifact":{"snapshots":{"long-short":{"state":"observed","as_of":t.isoformat(),"values":{"btc_long_pct":80}},"liquidations":{"state":"observed","as_of":t.isoformat(),"values":{"btc_long_usd":100,"btc_short_usd":1}}}}})
         prices.extend(bars(5,15,t))
     result=context.fit(snapshots,prices)
     assert result["examples"]==70 and result["training_examples"]==49
@@ -119,3 +119,33 @@ async def test_market_closed_is_not_a_live_quote(monkeypatch):
     monkeypatch.setattr(mp,"get",AsyncMock(side_effect=mp.MarginError("MarketClosed")))
     result=await mp.quote()
     assert result=={"state":"market_closed","price":None,"diagnostic":"MarketClosed","executable":False}
+
+
+def test_context_specialist_only_uses_recent_observed_inputs():
+    def row(at):
+        return {"state":"observed","as_of":at.isoformat(),"values":{"btc_long_pct":80}}
+    assert context.observed_snapshot({"long-short":row(T)},T)["long-short"]["values"]["btc_long_pct"]==80
+    for at in (T+timedelta(seconds=1),T-timedelta(hours=1,seconds=1)):
+        assert context.observed_snapshot({"long-short":row(at)},T)=={}
+    assert context.observed_snapshot({"long-short":{"state":"observed","values":{"btc_long_pct":80}}},T)=={}
+    prices=bars(5,15,T)
+    snapshots=[{"frozen_at":T.isoformat(),"artifact":{"snapshots":{"long-short":row(T+timedelta(seconds=1))}}}]
+    assert context.fit(snapshots,prices)["examples"]==0
+
+def test_signal_monitor_suspends_stale_and_deteriorating_policy():
+    def rows(wins=30,offset=0):
+        return [{"frozen_at":(T-timedelta(days=offset+29-i)).isoformat(),
+                 "forward":{"target_win":i<wins,"unknown":False,"net_r":2 if i<wins else -2,
+                            "reason":"target" if i<wins else "stop"}} for i in range(30)]
+    good=validation.deterioration(rows(),T)
+    assert good["alert_allowed"] and good["state"]=="stable"
+    assert good["calibration_state"]=="not_available_no_frozen_probability"
+    assert "stale_evidence" in validation.deterioration(rows(offset=15),T)["reasons"]
+    bad=validation.deterioration(rows(wins=24),T)
+    assert not bad["alert_allowed"] and "recent_drawdown_limit" in bad["reasons"]
+    assert not validation.deterioration(rows()[:10],T)["alert_allowed"]
+    future={"frozen_at":(T+timedelta(days=1)).isoformat(),"forward":{"target_win":False,"net_r":-99}}
+    assert validation.deterioration(rows()+[future],T)==good
+    data=rows()
+    data[-1]["forward"]["net_r"]=float("nan")
+    assert "invalid_outcome" in validation.deterioration(data,T)["reasons"]
