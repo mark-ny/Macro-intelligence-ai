@@ -30,7 +30,9 @@ def snapshot(provider,frame):
         s=stream.snapshot()
         symbol=get_settings().tickerall_gold_symbol.strip()
         return {"quote":s["quotes"].get(symbol),"forming":s.get("forming",{}).get(symbol,{}).get(frame),"sync":STATUS[provider]}
-    return {"quote":NQ_QUOTE,"forming":NQ_FORMING.snapshot(nq.now(),30).get(nq.symbol(),{}).get(frame) if NQ_QUOTE.get("state")=="recent" else None,"sync":STATUS[provider]}
+    quote=dict(NQ_QUOTE)
+    if quote.get("state")=="recent" and (nq.now()-gold.parse(quote["as_of"])).total_seconds()>30:quote["state"]="aged"
+    return {"quote":quote,"forming":NQ_FORMING.snapshot(nq.now(),30).get(nq.symbol(),{}).get(frame) if quote.get("state")=="recent" else None,"sync":STATUS[provider]}
 async def gold_sync(frame):
     symbol=get_settings().tickerall_gold_symbol.strip()
     if not gold.configured() or not symbol or not get_settings().tickerall_history_enabled:return {"state":"disabled"}
