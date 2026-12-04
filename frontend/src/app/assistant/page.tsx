@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 
 import { useChat } from "@/lib/useChat";
+import {AnalystReply} from "@/components/chat/AnalystReply";
 
 const SUGGESTIONS = [
-  "What's the AI decision on gold right now?",
-  "How has the system performed on Nasdaq?",
+  "Prepare a Gold price-action brief with data freshness.",
+  "Review NAS100 learning progress and forward validation.",
   "Is the yield curve inverted right now?",
   "Any big news releases coming up?",
   "What does premium/discount mean?",
@@ -35,10 +36,9 @@ export default function AssistantPage() {
     <div className="flex h-[calc(100vh-8rem)] flex-col space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-medium text-ink">AI Assistant</h1>
+          <h1 className="font-display text-2xl font-medium text-ink">Research Assistant</h1>
           <p className="mt-1 text-sm text-muted">
-            Ask about current signals, AI decisions, macro data, or system performance. Not financial advice.
-            Continues the same conversation as the chat button on other pages.
+            Price-first institutional briefs, data provenance, research evidence and risk. The configured private Telegram bot uses the same assistant engine. Web and Telegram conversations remain separate. Not financial advice.
           </p>
         </div>
         {messages.length > 0 && (
@@ -78,7 +78,7 @@ export default function AssistantPage() {
                   m.role === "user" ? "bg-gold/10 text-ink" : "bg-bg text-ink"
                 }`}
               >
-                {m.content}
+                {m.role==="assistant"?<AnalystReply text={m.content}/>:<span className="whitespace-pre-wrap break-words">{m.content}</span>}
               </div>
             </div>
           ))}
