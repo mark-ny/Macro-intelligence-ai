@@ -97,3 +97,14 @@ async def research_radar():
 async def paper_refresh():
     from app.services import marginpad_paper as paper
     return await paper.refresh()
+
+
+@router.get("/admin/context-sequential",dependencies=[Depends(verify_admin)])
+async def context_sequential_report():
+    from app.services import marginpad_context_sequential as learner
+    return await asyncio.to_thread(learner.report)
+
+@router.post("/context-sequential/refresh",dependencies=[Depends(verify_refresh_token)])
+async def context_sequential_refresh():
+    from app.services import marginpad_context_sequential as learner
+    return await learner.refresh()
