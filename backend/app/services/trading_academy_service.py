@@ -164,8 +164,11 @@ def review_status(db,asset,forward,sequence):
     return bool(rows and rows[0]["parameters"].get("evidence_hash")==evidence_fingerprint(forward,sequence))
 
 async def record_review(asset,note):
+    if len(note.strip())<20:raise ValueError("ReviewNoteRequired")
+    report=await get_academy(asset)
+    if report["completed_levels"]<9:raise ValueError("PriorAcademyGatesNotMet")
     forward=await get_evidence(asset);sequence=await sequential.get_learning(asset)
-    if forward.get("status")!="review_required" or not sequential_pass(sequence):raise ValueError("IndependentEvidenceNotMatured")
+    if forward.get("status")!="review_required" or forward.get("non_overlapping",0)<forward.get("minimum_windows",60) or not sequential_pass(sequence):raise ValueError("IndependentEvidenceNotMatured")
     db=get_supabase();now=datetime.now(timezone.utc)
     result=await asyncio.to_thread(lambda:db.table("adaptive_model_runs").upsert({"asset":asset,"model_version":REVIEW_VERSION,"run_date":now.date().isoformat(),"observation_date":now.date().isoformat(),"training_samples":0,"validation_samples":forward["non_overlapping"],"parameters":{"evidence_hash":evidence_fingerprint(forward,sequence),"note":note.strip()},"metrics":{"reviewed":True,"automatic_promotion":False},"forecast":"neutral","probability":None},on_conflict="asset,model_version,run_date",ignore_duplicates=True).execute())
     clear_cache()
