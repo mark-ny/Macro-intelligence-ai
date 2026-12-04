@@ -2,12 +2,13 @@
 import {useEffect,useState} from "react";
 import Link from "next/link";
 import {createClient} from "@/lib/supabase/client";
-import {PriceChart} from "../ict-workspace/PriceChart";
+import {PriceChart,type FormingBar} from "../ict-workspace/PriceChart";
 import type {IctWorkspace} from "@/lib/apiClient";
 const frames=["M1","M5","M15","M30","H1","H4","D1"] as const;
 type Frame=typeof frames[number];
 type Status={state:string;symbol:string|null;identity?:string;counts:Record<string,{loaded:number;latest:string|null;age_seconds:number|null}>};
 type Quote={state:string;price:number|null;as_of?:string;diagnostic?:string};
+type LiveChart={quote:Quote;forming:FormingBar|null;sync:{state:string;frame?:string;checked_at?:string;diagnostic?:string}};
 type History={symbol:string;frame:Frame;bars:IctWorkspace["bars"]};
 type Metrics={candidate_mean_pct?:number|null;valid_steps?:number;exposed_steps?:number;status?:string;learning_audit?:{training_hash:string;replay_training_updates:number;replay_nonzero_weights:number};experience_replay?:{comparison:string};signal_evidence?:{attempts:number;observed_target_rate:number|null;wilson_lower:number|null;state:string}};
 type Learning={state:string;history:{id:string;observation_date:string;historical:Metrics;forward:Metrics|null}[];methodology?:string};
@@ -32,13 +33,35 @@ async function request<T>(path:string,method="GET",signal?:AbortSignal):Promise<
 function Stat({title,value,detail}:{title:string;value:string;detail?:string}){return <div className="rounded border border-border bg-bg p-3"><p className="text-xs text-muted">{title}</p><p className="mt-1 font-mono text-sm">{value}</p>{detail&&<p className="mt-1 text-xs text-muted">{detail}</p>}</div>}
 function SnapshotPanel({title,row,children}:{title:string;row?:Snapshot;children:React.ReactNode}){return <div className={panel}><h3 className="font-semibold">{title}</h3><p className="mt-1 text-xs text-muted">{row?label(row.state):"Awaiting snapshot"} · {row?.scope??"No verified observation"} · {row?.as_of??"—"}</p>{children}</div>}
 export default function NasdaqTerminal(){
- const [frame,setFrame]=useState<Frame>("M15"),[status,setStatus]=useState<Status|null>(null),[history,setHistory]=useState<History|null>(null),[learning,setLearning]=useState<Learning|null>(null),[derivatives,setDerivatives]=useState<Derivatives|null>(null),[context,setContext]=useState<Context|null>(null),[validation,setValidation]=useState<Validation|null>(null),[comparison,setComparison]=useState<Comparison|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[quote,setQuote]=useState<Quote|null>(null);
+ const [frame,setFrame]=useState<Frame>("M15"),[status,setStatus]=useState<Status|null>(null),[history,setHistory]=useState<History|null>(null),[learning,setLearning]=useState<Learning|null>(null),[derivatives,setDerivatives]=useState<Derivatives|null>(null),[context,setContext]=useState<Context|null>(null),[validation,setValidation]=useState<Validation|null>(null),[comparison,setComparison]=useState<Comparison|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[quote,setQuote]=useState<Quote|null>(null),[live,setLive]=useState<{frame:Frame;value:LiveChart}|null>(null);
  useEffect(()=>{
   const ctl=new AbortController();
-  request<Status>("status","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setStatus(v)}).catch(e=>{if(!ctl.signal.aborted)setNotice(e.message)});
-  request<History>("candles?frame="+frame,"GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setHistory(v)}).catch(e=>{if(!ctl.signal.aborted)setNotice(e.message)});
-  return()=>ctl.abort();
+  let pending=false;
+  const load=async()=>{if(pending||document.hidden)return;pending=true;
+   try{
+    const [h,l]=await Promise.all([request<History>("candles?frame="+frame,"GET",ctl.signal),request<LiveChart>("live-chart?frame="+frame,"GET",ctl.signal)]);
+    if(!ctl.signal.aborted){setHistory(h);setLive({frame,value:l});setQuote(l.quote)}
+   }catch(e){if(!ctl.signal.aborted){setLive(null);setQuote(null);setNotice(e instanceof Error?e.message:"Chart sync unavailable")}}
+   finally{pending=false}
+  };
+  void load();const timer=setInterval(load,10000);document.addEventListener("visibilitychange",load);
+  return()=>{ctl.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
  },[frame]);
+ useEffect(()=>{
+  const ctl=new AbortController();let pending=false;
+  const load=async()=>{if(pending||document.hidden)return;pending=true;
+   const calls=[request<Status>("status","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setStatus(v)}),
+    request<Learning>("learning","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setLearning(v)}),
+    request<Derivatives>("derivatives","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setDerivatives(v)}),
+    request<Validation>("validation","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setValidation(v)}),
+    request<Context>("context","GET",ctl.signal).then(v=>{if(!ctl.signal.aborted)setContext(v)})];
+   const result=await Promise.allSettled(calls);
+   if(!ctl.signal.aborted&&result.some(r=>r.status==="rejected"))setNotice("Some reports are temporarily unavailable; automatic retry enabled.");
+   pending=false
+  };
+  void load();const timer=setInterval(load,90000);document.addEventListener("visibilitychange",load);
+  return()=>{ctl.abort();clearInterval(timer);document.removeEventListener("visibilitychange",load)};
+ },[]);
  async function run(kind:"recent"|"backfill"|"repair"|"discover"|"learning"|"derivatives"|"context"|"comparison"|"read"|"quote"){
   setBusy(true);setNotice("");
   try{
@@ -58,10 +81,11 @@ export default function NasdaqTerminal(){
  const snapshots=derivatives?.snapshots??{},liq=snapshots.liquidations?.values,position=snapshots["long-short"]?.values;
  const clusters=snapshots.clusters?.values.estimated_clusters??[],max=Math.max(1,...clusters.map(c=>c.est_notional));
  const latest=learning?.history[0],bars=history?.frame===frame?history.bars:[];
+ const active=live?.frame===frame?live.value:null;
  return <div className="space-y-4">
  <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs uppercase tracking-widest text-gold">Private / MarginPad / Nasdaq</p><h1 className="text-2xl font-semibold">Nasdaq research terminal</h1><p className="mt-1 text-xs text-muted">NAS100 index reference · not verified CME NQ futures · no broker orders</p></div><div className="flex gap-2"><Link href="/broker-terminal" className={btn}>Gold terminal</Link><Link href="/gold-lab" className={btn}>Gold Academy</Link><Link href="/" className={btn}>Market overview</Link></div></header>
  <section className={panel}><h2 className="font-semibold">Data source and historical coverage</h2><p className="mt-1 text-xs text-muted">Documented NAS100; market catalogue requires an optional server-side key. Last completed candle is not a live bid/ask. Provider is never substituted with QQQ or TickerAll.</p><div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4"><Stat title="Mapping" value={status?.symbol??"Not configured"} detail={status?label(status.state):"Loading"}/>{["M15","H1","H4"].map(f=><Stat key={f} title={f+" stored bars (bounded sample)"} value={fmt(status?.counts[f]?.loaded)} detail={status?.counts[f]?.latest??"No data"}/>)}</div><p className="mt-2 text-xs text-muted">Configuration: MARGINPAD_ENABLED=true · MARGINPAD_NASDAQ_SYMBOL=NAS100. {status?.identity}</p><div className="mt-3 flex flex-wrap gap-2"><button className={btn} disabled={busy} onClick={()=>void run("discover")}>Verify catalogue</button><button className={btn} disabled={busy} onClick={()=>void run("read")}>Refresh dashboard</button><button className={btn} disabled={busy||!status?.symbol} onClick={()=>void run("quote")}>Check provider quote</button></div>{quote&&<p className="mt-2 text-xs text-muted">Provider quote: {fmt(quote.price)} · {label(quote.state)} · {quote.as_of??quote.diagnostic??"—"} (not executable)</p>}<p role="status" className="mt-2 text-xs text-muted">{notice}</p></section>
- <section className={panel}><div className="flex flex-wrap items-center gap-2">{frames.map(f=><button className={btn+(f===frame?" border-gold text-gold":"")} key={f} disabled={busy} onClick={()=>setFrame(f)}>{f}</button>)}</div><PriceChart key={frame} frame={frame} data={{asset:"NAS100 · MarginPad",bars,zones:[],targets:[],structure:[]}}/><div className="mt-3 flex flex-wrap gap-2">{(["recent","backfill","repair"] as const).map(k=><button className={btn} key={k} disabled={busy||!status?.symbol||status.state.startsWith("disabled")} onClick={()=>void run(k)}>{k==="recent"?"Sync recent candles":k==="backfill"?"Download older page":"Repair short gap"}</button>)}</div><p className="mt-2 text-xs text-muted">{bars.length} stored completed observations. Session discontinuities are not automatically missing bars.</p></section>
+ <section className={panel}><div className="flex flex-wrap items-center gap-2">{frames.map(f=><button className={btn+(f===frame?" border-gold text-gold":"")} key={f} disabled={busy} onClick={()=>setFrame(f)}>{f}</button>)}</div><PriceChart key={frame} frame={frame} mt5 quoteLabel="SAMPLED INDEX" liveQuote={active?.quote.state==="recent"?active.quote.price:null} forming={active?.forming??null} data={{asset:"NAS100 · MarginPad",bars,zones:[],targets:[],structure:[]}}/><div className="mt-3 flex flex-wrap gap-2">{(["recent","backfill","repair"] as const).map(k=><button className={btn} key={k} disabled={busy||!status?.symbol||status.state.startsWith("disabled")} onClick={()=>void run(k)}>{k==="recent"?"Sync recent candles":k==="backfill"?"Download older page":"Repair short gap"}</button>)}</div><p className="mt-2 text-xs text-muted">{bars.length} stored completed observations. Automatic chart refresh every 10s · provider quote sampling, not an exchange tick stream. Forming candles are provisional and never used for training. Sync: {active?.sync.state??"connecting"}. Session discontinuities are not automatically missing bars.</p></section>
  <section className={panel}><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">NAS100 AI academy</h2><button className={btn} disabled={busy} onClick={()=>void run("learning")}>Run learning check</button></div><p className="mt-1 text-xs text-muted">{learning?.methodology??"Dedicated Q learning, experience replay and chronological strategy evolution; separate from Gold and QQQ."}</p><div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4"><Stat title="Model state" value={learning?label(learning.state):"Awaiting report"}/><Stat title="Replay updates" value={fmt(latest?.historical.learning_audit?.replay_training_updates)}/><Stat title="Learned weights" value={fmt(latest?.historical.learning_audit?.replay_nonzero_weights)}/><Stat title="Forward mean per step" value={latest?.forward?.candidate_mean_pct==null?"—":fmt(latest.forward.candidate_mean_pct)+"%"}/></div>{learning?.history.map(h=><p key={h.id} className="mt-2 border-t border-border pt-2 text-xs">{h.observation_date} · {h.forward?label(h.forward.status??"evaluated"):"Collecting forward"} · {h.historical.learning_audit?.training_hash.slice(0,16)??"No training fingerprint"}</p>)}</section>
  <section className={panel}><h2 className="font-semibold">Independent prospective validation</h2><p className="mt-1 text-xs text-muted">Frozen policy-specific attempts; no release of unvalidated signals. 80% lower bound requires 100 resolved outcomes, 20 days, positive modeled net R and passing recent evidence. No guaranteed future results.</p><div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4"><Stat title="Attempts" value={String(validation?.attempts??0)+"/100"}/><Stat title="Target success" value={pct(validation?.target_rate)}/><Stat title="Wilson lower bound" value={pct(validation?.wilson_lower)}/><Stat title="Known modeled net R" value={fmt(validation?.known_net_r)}/></div><p className="mt-2 text-xs text-muted">{validation?label(validation.state):"Awaiting evidence"} · {validation?.unknown??0} unknown · {validation?.distinct_days??0} distinct days · outbound disabled</p>{validation?.recent?.map(r=><div key={r.frozen_at} className="mt-2 rounded border border-border p-2 text-xs"><p>{r.frozen_at} · {label(r.signal.model)} · {r.signal.direction.toUpperCase()} · {r.outcome?label(r.outcome.reason):"Pending"}</p><p className="mt-1 text-muted">Reference {fmt(r.signal.entry)} · Entry limit {fmt(r.signal.entry_limit)} · Stop {fmt(r.signal.stop)} · TP {fmt(r.signal.targets[0]?.price)} · modeled net R {fmt(r.outcome?.net_r)}</p></div>)}</section>
  <section className={panel}><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Derivatives intelligence · cross-market context</h2><button className={btn} disabled={busy} onClick={()=>void run("derivatives")}>Sample current context</button></div><p className="mt-1 text-xs text-muted">Stored snapshot {derivatives?.frozen_at??"—"}. BTC derivatives do not represent NQ futures positioning. Estimated clusters are models, not observed resting orders.</p></section>
