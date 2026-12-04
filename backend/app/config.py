@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     tickerall_enabled: bool = False
     tickerall_api_key: str = ""
     tickerall_account_id: str = ""
+    tickerall_auto_reconnect_enabled: bool = False
+    tickerall_demo_investor_password: str = ""
     tickerall_gold_symbol: str = ""
     tickerall_nasdaq_symbol: str = ""
     tickerall_nasdaq_research_enabled: bool = False
