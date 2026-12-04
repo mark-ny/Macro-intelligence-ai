@@ -51,7 +51,7 @@ def radar():
     if not mp.enabled():return {"state":"disabled","candidate":None}
     m=model()
     if not m:return {"state":"awaiting_model","candidate":None}
-    now=mp.now();frames=learning.load()
+    now=mp.now();frames={f:mp.rows(f,n) for f,n in (("M15",200),("H1",80),("H4",40))}
     signal=validation.candidate(frames,m["artifact"],now)
     return {"state":"research_candidate" if signal else "no_fresh_setup","candidate":signal,"model_id":m["id"],"forward_state":(m.get("forward") or {}).get("status","collecting"),"execution":False,"outbound":False}
 
