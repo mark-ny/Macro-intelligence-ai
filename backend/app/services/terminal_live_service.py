@@ -24,8 +24,8 @@ def due(provider,t):
         seconds=gold.FRAMES[frame] if provider=="gold" else nq.FRAMES[frame]*60
         return max(60,min(900,seconds))
     return next((f for f in sorted(active,key=lambda f:LAST[provider].get(f,-1e9)) if t-LAST[provider].get(f,-1e9)>=interval(f)),None)
-def snapshot(provider,frame):
-    touch(provider,frame)
+def snapshot(provider,frame,activate=True):
+    if activate:touch(provider,frame)
     if provider=="gold":
         s=stream.snapshot()
         symbol=get_settings().tickerall_gold_symbol.strip()
