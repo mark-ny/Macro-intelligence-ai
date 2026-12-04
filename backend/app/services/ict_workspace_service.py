@@ -181,7 +181,8 @@ async def refresh_peers():
             # One wider historical request per day, not repeated hourly.
             bars=await fetch_peer_bars(symbol,now,1500 if count<800 else 180)
             rows=[{"asset":asset,"symbol":symbol,"date":b["datetime"],"fetched_on":today,**{k:b[k] for k in ("open","high","low","close")}} for b in bars]
-            db.table("ict_peer_prices").upsert(rows,on_conflict="asset,date").execute();written+=len(rows)
+            for i in range(0,len(rows),250):
+                db.table("ict_peer_prices").upsert(rows[i:i+250],on_conflict="asset,date").execute();written+=len(rows[i:i+250])
         except Exception as exc:errors[asset]=provider_error(exc)
     clear_cache();return {"rows_written":written,"peer_errors":errors}
 
