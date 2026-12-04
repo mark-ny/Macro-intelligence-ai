@@ -37,11 +37,19 @@ def ledger(records):
         sessions[str(parse(row["frozen_at"]).hour//4*4).zfill(2)+":00 UTC"].append(pnl)
     return {"equity_known_usd":round(capital,2),"starting_cash":START,"closed_costed":len(known),"pending":pending,"unknown":unknown,"drawdown_pct":100*dd,"wins":sum(x>0 for x in known),"losses":sum(x<0 for x in known),"net_known_usd":round(capital-START,2),"paused":bool(unknown or capital<=0 or dd>=.10),"loss_reasons":reasons,"sessions":[{"utc_block":k,"closed":len(v),"mean_net_usd":mean(v)} for k,v in sorted(sessions.items())],"known_pnl":known}
 
-def size(signal,equity):
+def risk_budget(portfolio,signal):
+    # Conservative de-risking only: never exceed the original risk cap.
+    drawdown=float(portfolio.get("drawdown_pct",0))
+    if not isfinite(drawdown) or drawdown<0 or drawdown>=10 or portfolio.get("paused"):return 0.
+    risk=RISK*.5 if drawdown>=5 else RISK*.75 if drawdown>=2.5 else RISK
+    if signal.get("volatility_regime")=="high":risk*=.5
+    return risk
+
+def size(signal,equity,risk_fraction=RISK):
     entry=float(signal["entry_limit"]);stop=float(signal["stop"]);risk=abs(entry-stop)+COST*entry
-    if not all(isfinite(x) and x>0 for x in (entry,stop,risk,equity)):return None
-    units=min(equity*RISK/risk,equity*NOTIONAL/entry)
-    return {"units":units,"planned_risk_usd":units*risk,"notional_usd":units*entry}
+    if not all(isfinite(x) and x>0 for x in (entry,stop,risk,equity,risk_fraction)) or risk_fraction>RISK:return None
+    units=min(equity*risk_fraction/risk,equity*NOTIONAL/entry)
+    return {"units":units,"planned_risk_usd":units*risk,"notional_usd":units*entry,"risk_fraction":risk_fraction}
 
 def model():
     r=learning.cohorts("id,artifact,forward").limit(1).execute().data
@@ -53,6 +61,9 @@ def radar():
     if not m:return {"state":"awaiting_model","candidate":None}
     now=mp.now();frames={f:mp.rows(f,n) for f,n in (("M15",200),("H1",80),("H4",40))}
     signal=validation.candidate(frames,m["artifact"],now)
+    if signal:
+        d=learning.features(frames);state=d[2][-1]
+        signal={**signal,"volatility_regime":"high" if state and state[-1] else "normal" if state else "unknown"}
     return {"state":"research_candidate" if signal else "no_fresh_setup","candidate":signal,"model_id":m["id"],"forward_state":(m.get("forward") or {}).get("status","collecting"),"execution":False,"outbound":False}
 
 def report():
@@ -65,7 +76,7 @@ def report():
         terminal=v["equity_known_usd"]+sample.sum(axis=1)
         v["robustness"]={"paths":500,"p05_usd":float(np.percentile(terminal,5)),"median_usd":float(np.median(terminal)),"method":"Resampled simulated trade P&L; not a forecast"}
     else:v["robustness"]={"state":"insufficient_completed_trades","minimum":20}
-    return {"state":"paused" if v["paused"] else "research_only","portfolio":v,"journal":[{"frozen_at":r["frozen_at"],"model_id":r["artifact"]["model_id"],"signal":r["artifact"]["signal"],"planned_risk_usd":r["artifact"]["planned_risk_usd"],"outcome":r["forward"]} for r in data[:20]],"methodology":"One daily hypothetical setup at most, conservative entry/stop/target observations; 0.5% planned risk and 10% notional cap, gap risk may exceed planned risk. Unknown coverage halts further entries. No broker fills or orders."}
+    return {"state":"paused" if v["paused"] else "research_only","portfolio":v,"journal":[{"frozen_at":r["frozen_at"],"model_id":r["artifact"]["model_id"],"signal":r["artifact"]["signal"],"planned_risk_usd":r["artifact"]["planned_risk_usd"],"outcome":r["forward"]} for r in data[:20]],"methodology":"One daily hypothetical setup at most, conservative entry/stop/target observations; At most 0.5% planned risk and 10% notional cap; lower risk at drawdown and high observed volatility, gap risk may exceed planned risk. Unknown coverage halts further entries. No broker fills or orders."}
 
 async def refresh():
     if not mp.enabled():return {"state":"disabled","asset_errors":{}}
@@ -85,8 +96,8 @@ async def refresh():
             if any(r["observation_date"]==now.date().isoformat() for r in data):return {"state":"daily_attempt_already_recorded","asset_errors":{}}
             scan=await asyncio.to_thread(radar)
             if not scan.get("candidate"):return {"state":scan["state"],"asset_errors":{}}
-            sizing=size(scan["candidate"],v["equity_known_usd"])
+            sizing=size(scan["candidate"],v["equity_known_usd"],risk_budget(v,scan["candidate"]))
             if not sizing:return {"state":"invalid_risk","asset_errors":{}}
-            await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":VERSION,"observation_date":now.date().isoformat(),"frozen_at":mp.now().isoformat(),"artifact":{"signal":scan["candidate"],"model_id":scan["model_id"],**sizing},"historical":{"research_only":True}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
+            await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":VERSION,"observation_date":now.date().isoformat(),"frozen_at":mp.now().isoformat(),"artifact":{"signal":scan["candidate"],"model_id":scan["model_id"],"risk_policy":"drawdown-volatility-cap-v1",**sizing},"historical":{"research_only":True}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             return {"state":"paper_attempt_recorded","asset_errors":{}}
         except Exception as exc:return {"state":"failed","asset_errors":{"marginpad_paper":type(exc).__name__}}
