@@ -1,6 +1,6 @@
 from typing import Literal
 import asyncio
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Query
 from app.deps import verify_admin,verify_refresh_token
 from app.services import marginpad_service as mp,marginpad_learning as learning,marginpad_derivatives as derivatives,marginpad_context_learning as context,marginpad_validation as validation
 
@@ -108,3 +108,9 @@ async def context_sequential_report():
 async def context_sequential_refresh():
     from app.services import marginpad_context_sequential as learner
     return await learner.refresh()
+
+
+@router.get("/admin/replay",dependencies=[Depends(verify_admin)])
+async def replay(index:int=Query(95,ge=95,le=2399)):
+    from app.services import marginpad_replay as service
+    return await asyncio.to_thread(service.replay,index)
