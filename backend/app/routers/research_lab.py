@@ -1,3 +1,4 @@
+import asyncio
 from typing import Literal
 from uuid import UUID
 from fastapi import HTTPException
@@ -151,4 +152,21 @@ class AcademyReview(BaseModel):
 @router.post("/admin/academy/{asset}/review",dependencies=[Depends(verify_admin)])
 async def academy_review(asset:Literal["XAUUSD","NQ"],payload:AcademyReview):
     try:return await academy.record_review(asset,payload.note)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+
+@router.get("/admin/native-academy/{track}",dependencies=[Depends(verify_admin)])
+async def native_academy_status(track:Literal["gold","nasdaq"]):
+    from app.services import native_academy
+    return await asyncio.to_thread(native_academy.report,track)
+
+@router.post("/native-academy/refresh",dependencies=[Depends(verify_refresh_token)])
+async def native_academy_refresh():
+    from app.services import native_academy
+    return await native_academy.refresh()
+
+@router.post("/admin/native-academy/{track}/review",dependencies=[Depends(verify_admin)])
+async def native_academy_review(track:Literal["gold","nasdaq"],payload:AcademyReview):
+    from app.services import native_academy
+    try:return await asyncio.to_thread(native_academy.review,track,payload.note)
     except ValueError as exc:raise HTTPException(409,str(exc)) from None
