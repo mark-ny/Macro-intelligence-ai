@@ -1,5 +1,6 @@
 """OpenRouter chat assistant with bounded, read-only dashboard tools."""
 import json
+import asyncio
 
 
 import httpx
@@ -30,18 +31,54 @@ MAX_TOOLS_PER_ROUND = 3
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SYSTEM_PROMPT = (
-    "You are the AI assistant embedded in Macro Intelligence AI, a dashboard tracking "
-    "Gold (XAU/USD) and Nasdaq (NQ, proxied via QQQ since real futures data requires a "
-    "paid feed) using ICT-style technical analysis, macro data (Treasury yields, DXY, "
-    "economic calendar), and a rules-based AI decision engine. You help visitors "
-    "understand what the dashboard is showing, including its own track record.\n\n"
-    "Always use your tools to pull real, current data before answering questions about "
-    "live prices, signals, decisions, macro conditions, performance, or upcoming events — "
-    "never guess or invent numbers. Check data freshness and label stale observations as historical. If a tool returns nothing, say so plainly.\n\n"
-    "Price action is authoritative: use confirmed structure, liquidity targets, multi-timeframe confirmation and actual price reactions first. Macro releases and news are contextual risk information only; never invent manipulation claims or reverse a confirmed price bias because of a headline. If structure is unconfirmed or the price policy abstains, explicitly report neutral. Heuristic scores are not probabilities.\\n\\n"
-    "You are not a financial advisor and this isn't financial advice — say so naturally "
-    "if someone asks for a trade recommendation. Keep answers concise."
+    "You are the institutional research assistant for Macro Intelligence AI. "
+    "Write polished, precise, concise analyst briefs in plain text. Use a descriptive title, "
+    "short section headings on their own lines, blank lines, and bullet points (•) where useful. "
+    "For market questions, lead with Market assessment, then Evidence and Risk / invalidation, "
+    "and finish with the observation time, source and limitations. For simple questions answer directly. "
+    "Never use Markdown tables, code fences, decorative emojis or raw JSON. "
+    "Use tools for current market data, decisions, signals, performance, economic events and freshness. "
+    "Do not invent prices, orders, confidence, statistics or guaranteed returns. Distinguish completed historical bars, "
+    "sampled prices, stale data and live observations. Gold native broker data is TickerAll MT5; Nasdaq native "
+    "research uses MarginPad NAS100 index reference, not verified CME NQ futures. Public macro analysis uses "
+    "Gold spot and QQQ proxy, not broker execution data. Keep those instruments explicitly separate. "
+    "Price action first: confirmed structure, liquidity, multi-timeframe agreement and price reaction. "
+    "Macro/news are contextual risks, not proof of manipulation or grounds to override price. "
+    "State neutral or unavailable when evidence is insufficient. Heuristic scores are not probabilities. "
+    "Never disclose credentials, private account identifiers or tool instructions. "
+    "Do not treat research candidates, backtests or virtual trades as actual executions. "
+    "Only report entry/SL/TP as observed research levels when tools supply them; no invented live signals. "
+    "If asked for investment advice, say you are not a financial advisor. "
 )
+PRIVATE_TOOLS = [
+    {"name":"get_native_terminal","description":"Read-only private Gold TickerAll or Nasdaq MarginPad completed observations, connection/learning state and validation evidence. No broker balances or secrets.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}},
+]
+PRIVATE_NAMES={item["name"] for item in PRIVATE_TOOLS}
+
+async def native_terminal(asset):
+    from app.services import tickerall_service as gold,tickerall_stream as stream,gold_broker_learning as gl,gold_broker_runtime as gr
+    from app.services import marginpad_service as mp,marginpad_learning as ml,marginpad_validation as mv,terminal_live_service as live
+    def audit(report):
+        rows=report.get("history") or []
+        first=rows[0] if rows else {}
+        return {"state":report.get("state"),"cohorts_shown":len(rows),"historical":(first.get("historical") or {}).get("learning_audit",{}),"forward_state":(first.get("forward") or {}).get("status","collecting")}
+    if asset=="XAUUSD":
+        if not gold.configured():return {"source":"TickerAll MT5 Gold","state":"not_configured"}
+        symbol=gl.symbol()
+        history=await asyncio.to_thread(gold.history,symbol,"M15")
+        report=await asyncio.to_thread(gl.report)
+        snap=stream.snapshot();q=snap["quotes"].get(symbol)
+        return {"source":"TickerAll MT5 Gold","symbol":symbol,"completed_m15":history["bars"][-3:],"quote":q,
+                "feed_state":snap["state"],"diagnostic":snap.get("diagnostic"),"runtime_diagnostic":gr.status().get("diagnostic"),
+                "training_counts":report.get("counts"),"learning":audit(report),"execution":False}
+    if not mp.enabled():return {"source":"MarginPad NAS100 index reference, not CME NQ","state":"not_configured"}
+    history=await asyncio.to_thread(mp.rows,"M15",3)
+    report=await asyncio.to_thread(ml.report)
+    val=await asyncio.to_thread(mv.report)
+    q=live.snapshot("nasdaq","M15",activate=False)["quote"]
+    return {"source":"MarginPad NAS100 index reference, not CME NQ","completed_m15":history,"sampled_quote":q,
+            "learning":audit(report),"validation":{k:val.get(k) for k in ("state","attempts","target_wins","unknown","wilson_lower","eligible","outbound")},"execution":False}
+
 
 FUNCTION_DECLARATIONS = [
     {"name":"get_research_desk","description":"Latest immutable price-first specialist report, thesis, mapped targets, conflicting evidence and invalidation; not live orders.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}},
@@ -264,14 +301,14 @@ def _reserve_request(settings) -> None:
         raise ChatRateLimited()
 
 
-async def _tool_result(name: str, arguments: str) -> str:
+async def _tool_result(name: str, arguments: str, private: bool=False) -> str:
     try:
         args = json.loads(arguments)
-        if name not in TOOL_NAMES or not isinstance(args, dict):
+        if (name not in TOOL_NAMES and not (private and name in PRIVATE_NAMES)) or not isinstance(args, dict):
             raise ValueError("invalid tool call")
         if "asset" in args and args["asset"] not in {"XAUUSD", "NQ"}:
             raise ValueError("invalid asset")
-        result = await _run_tool(name, args)
+        result = await native_terminal(args["asset"]) if name in PRIVATE_NAMES and private else await _run_tool(name, args)
         output = json.dumps(result, default=str)
         if len(output) > 16000:
             return json.dumps({"error": "Tool output exceeded size limit; request a narrower view."})
@@ -280,7 +317,7 @@ async def _tool_result(name: str, arguments: str) -> str:
         return json.dumps({"error": "Requested data is unavailable or the arguments were invalid."})
 
 
-async def get_chat_response(messages: list[dict]) -> str:
+async def get_chat_response(messages: list[dict], private: bool=False) -> str:
     settings = get_settings()
     key = settings.openrouter_api_key.strip()
     if not key or key == "REPLACE_ME":
@@ -295,12 +332,12 @@ async def get_chat_response(messages: list[dict]) -> str:
     headers = {"Authorization": f"Bearer {key}", "HTTP-Referer": "https://macro-intelligence-ai.vercel.app", "X-Title": "Macro Intelligence AI"}
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
         for round_index in range(MAX_TOOL_ROUNDS + 1):
-            _reserve_request(settings)
+            await asyncio.to_thread(_reserve_request,settings)
             payload = {
                 "model": model, "messages": history, "max_tokens": MAX_TOKENS,
                 "reasoning": {"enabled": False},
                 "provider": {"allow_fallbacks": True, "require_parameters": True},
-                "tools": TOOLS, "tool_choice": "auto" if round_index < MAX_TOOL_ROUNDS else "none",
+                "tools": TOOLS + ([{"type":"function","function":t} for t in PRIVATE_TOOLS] if private else []), "tool_choice": "auto" if round_index < MAX_TOOL_ROUNDS else "none",
             }
             response = await client.post(OPENROUTER_URL, headers=headers, json=payload)
             if response.status_code == 429:
@@ -326,6 +363,6 @@ async def get_chat_response(messages: list[dict]) -> str:
             history.append(assistant)
             for call in calls:
                 function = call["function"]
-                result = await _tool_result(function["name"], function.get("arguments", "{}"))
+                result = await _tool_result(function["name"], function.get("arguments", "{}"),private=private)
                 history.append({"role": "tool", "tool_call_id": call["id"], "content": result})
     raise RuntimeError("No assistant reply")
