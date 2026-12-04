@@ -81,3 +81,19 @@ async def readiness():
 async def live_chart(frame:Frame="M15"):
     from app.services import terminal_live_service as live
     return live.snapshot("nasdaq",frame)
+
+
+@router.get("/admin/paper",dependencies=[Depends(verify_admin)])
+async def paper_report():
+    from app.services import marginpad_paper as paper
+    return await asyncio.to_thread(paper.report)
+
+@router.get("/admin/radar",dependencies=[Depends(verify_admin)])
+async def research_radar():
+    from app.services import marginpad_paper as paper
+    return await asyncio.to_thread(paper.radar)
+
+@router.post("/paper/refresh",dependencies=[Depends(verify_refresh_token)])
+async def paper_refresh():
+    from app.services import marginpad_paper as paper
+    return await paper.refresh()
