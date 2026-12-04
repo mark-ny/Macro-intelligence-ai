@@ -132,6 +132,7 @@ jobs:
           refresh marginpad/derivatives || failed=1
           refresh marginpad/context-sequential || failed=1
           refresh marginpad/readiness || failed=1
+          refresh lab/native-academy || failed=1
           # Public price history is the raw directional prerequisite.
           refresh market-data || { echo "::error::Market price refresh failed; public directional refresh stopped"; exit 1; }
           alert_ready=1
