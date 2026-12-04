@@ -9,6 +9,7 @@ from app.services import marginpad_service as mp,marginpad_learning as learning,
 from app.services.intraday_learning_service import action,SHAPE
 from app.services.tickerall_service import parse
 from app.services.nasdaq_policy_ledger import outcome,evidence
+from app.services import marginpad_calibration as calibration
 LOCK=asyncio.Lock()
 PREFIX="marginpad-nas100-attempt-v1:"
 def attempts(fields="*"):
@@ -54,13 +55,14 @@ def report():
     if not mp.enabled():return {"state":"disabled","attempts":0,"eligible":False,"outbound":False}
     version=pinned()
     if not version:return {"state":"awaiting_forward_screened_model","attempts":0,"eligible":False,"outbound":False}
-    rows=attempts("frozen_at,forward").eq("version",version).order("frozen_at",desc=True).limit(366).execute().data
-    recent=attempts("frozen_at,artifact,forward").eq("version",version).order("frozen_at",desc=True).limit(10).execute().data
+    rows=attempts("frozen_at,evaluated_at,artifact,forward").eq("version",version).order("frozen_at",desc=True).limit(366).execute().data
+    recent=rows[:10]
     now=mp.now();valid_rows=[r for r in rows if parse(r["frozen_at"])<=now]
     metrics=evidence(valid_rows,now);monitor=deterioration(valid_rows,now)
+    calibrated=calibration.evaluate(valid_rows,now);monitor["calibration_state"]=calibrated["state"]
     metrics["eligible"]=bool(metrics["eligible"] and monitor["alert_allowed"])
     if not monitor["alert_allowed"]:metrics["state"]="suspended_or_collecting"
-    return {**metrics,"monitor":monitor,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
+    return {**metrics,"monitor":monitor,"calibration":calibrated,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
 
 def candidate(frames,artifact,now):
     bars=frames["M15"]
@@ -100,7 +102,9 @@ async def refresh():
             signal=await asyncio.to_thread(candidate,frames,model[0]["artifact"],now)
             if not signal:return {"state":"no_fresh_model_setup","asset_errors":{}}
             prior=await asyncio.to_thread(report)
-            saved=await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":version,"observation_date":now.date().isoformat(),"frozen_at":now.isoformat(),"artifact":{"signal":signal},"historical":{"research_only":True}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
+            past=await asyncio.to_thread(lambda:attempts("frozen_at,evaluated_at,forward").eq("version",version).order("frozen_at",desc=True).limit(366).execute().data)
+            prediction=calibration.forecast(past,now)
+            saved=await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":version,"observation_date":now.date().isoformat(),"frozen_at":now.isoformat(),"artifact":{"signal":signal,"probability_forecast":prediction},"historical":{"research_only":True}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             if saved.data and prior["eligible"] and get_settings().marginpad_validated_alerts_enabled:
                 from app.services.marginpad_alerts import notify
                 notification=await notify(version,signal,prior)

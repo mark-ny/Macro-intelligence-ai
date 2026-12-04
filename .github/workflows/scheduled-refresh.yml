@@ -47,9 +47,9 @@ jobs:
           test -n "$BACKEND_URL"
           if [ "${#REFRESH_TOKEN}" -lt 32 ]; then echo "::error::Configure REFRESH_TOKEN (at least 32 characters) in GitHub Actions secrets"; exit 1; fi
           refresh () {
-            echo "Refreshing $1"
+            echo "Refreshing $1 ${2:-}"
             curl --fail --silent --show-error --connect-timeout 30 --max-time 180 \
-              -X POST "${BACKEND_URL%/}/api/$1/refresh" \
+              -X POST "${BACKEND_URL%/}/api/$1/refresh${2:-}" \
               -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json || return 1
             python - "$1" <<'PY'
           import json
@@ -137,7 +137,11 @@ jobs:
           refresh market-data || { echo "::error::Market price refresh failed; public directional refresh stopped"; exit 1; }
           alert_ready=1
           intraday_ready=1
-          for module in treasury rates dxy news macro-indicators intelligence/institutional intelligence/intraday; do
+          for series in DFII10 VIXCLS BAMLH0A0HYM2 PCEPILFE UNRATE PAYEMS ICSA WALCL DFEDTARU DFEDTARL ECBDFR IUDBEDR WDTGAL RRPONTSYD GDPC1; do
+            # Independent idempotent series upserts; retry once after transport/provider failure.
+            refresh macro-indicators "?series=$series" || { sleep 2; refresh macro-indicators "?series=$series" || { echo "::warning::Macro series failed: $series"; failed=1; }; }
+          done
+          for module in treasury rates dxy news intelligence/institutional intelligence/intraday; do
             refresh "$module" || { echo "::warning::Context or supplementary feed failed: $module"; failed=1; if [ "$module" = "intelligence/intraday" ]; then alert_ready=0; intraday_ready=0; fi; }
           done
           for module in ict top-down; do

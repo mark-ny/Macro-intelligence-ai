@@ -182,6 +182,11 @@ def simulate(bars,events,rule,start,end):
         if not p:i+=1;continue
         side=p["side"];risk=abs(p["entry"]-p["stop"])*rule["stop_factor"]
         stop=p["entry"]-side*risk;target=p["entry"]+side*risk*rule["target_r"]
+        if rule.get("adaptive_exit"):
+            from app.services.native_adaptive_exits import levels
+            plan=levels(bars,i,p)
+            if not plan:i+=1;continue
+            stop=plan["stop"];target=plan["target"];risk=abs(p["entry"]-stop)
         if risk<=0 or side*(target-p["target"])>0:i+=1;continue
         entry=None;exit_=None;reason="time_exit";last=i
         for j in range(i+1,i+13):
@@ -237,6 +242,11 @@ def fit(frames,feature_fn=None):
     artifact={"q":qfit(d,bars,len(bars)).tolist(),"context":{"M15":bars[-480:],"H1":frames["H1"][-160:],"H4":frames["H4"][-80:]},"rule":selected["rule"] if selected else None,
       "trained_through":bars[-1]["datetime"],"training_hash":digest(frames)}
     artifact["evolved_rule"]=evolution["selected"]
+    if selected:
+        from app.services.native_adaptive_exits import VERSION as exit_version
+        adaptive={**selected["rule"],"adaptive_exit":exit_version}
+        artifact["adaptive_exit_rule"]=adaptive
+        metrics["adaptive_exit_challenger"]={"rule":adaptive,"holdout":simulate(bars,events,adaptive,split,len(bars)),"incumbent_holdout":metrics["rule_holdout"],"automatic_promotion":False}
     frozen_q,frozen_meta=replay_fit(d,bars,len(bars))
     artifact["experience_replay"]={"q":frozen_q.tolist(),"training":frozen_meta}
     metrics["learning_audit"]={"training_hash":artifact["training_hash"],"trained_through":artifact["trained_through"],
@@ -260,6 +270,10 @@ def forward(artifact,frozen,instrument=None):
     rule=artifact["rule"];r.update({"status":"review_required" if r["valid_steps"]>=100 and r["exposed_steps"]>=30 and r["gap_exposure_steps"]==0 and (r["candidate_mean_pct"] or 0)>max(0,r["baseline_mean_pct"] or 0) and r["candidate_drawdown_pct"]<=r["baseline_drawdown_pct"] else "no_demonstrated_edge",
       "rule_result":simulate(merged["M15"],event_map(merged["M15"],d[3]),rule,start,end) if rule else None,
       "start":bars[start]["datetime"],"end":bars[end-1]["datetime"],"evaluation_hash":digest(merged["M15"][start:end])})
+    if artifact.get("adaptive_exit_rule"):
+        adaptive=simulate(merged["M15"],event_map(merged["M15"],d[3]),artifact["adaptive_exit_rule"],start,end)
+        base=r["rule_result"]
+        r["adaptive_exit_challenger"]={"rule":artifact["adaptive_exit_rule"],"forward":adaptive,"incumbent":base,"state":"review_only" if base and adaptive["trades"]>=10 and base["trades"]>=10 and not adaptive["unresolved"] and not base["unresolved"] and adaptive["net_sum_pct"]>max(0,base["net_sum_pct"]) else "no_demonstrated_edge","automatic_promotion":False}
     if artifact.get("evolved_rule"):
         result=simulate(merged["M15"],event_map(merged["M15"],d[3]),artifact["evolved_rule"],start,end)
         r["strategy_evolution"]={"rule":artifact["evolved_rule"],"forward":result,"state":"review_only" if result["trades"]>=10 and result["net_sum_pct"]>0 and not result["unresolved"] else "no_demonstrated_edge","automatic_promotion":False}
@@ -268,6 +282,9 @@ def forward(artifact,frozen,instrument=None):
         cq=np.asarray(challenger["q"],dtype=float)
         if cq.shape!=SHAPE or not np.isfinite(cq).all() or challenger["training"].get("version")!=REPLAY_VERSION:raise ValueError("Invalid frozen replay challenger")
         r["experience_replay"]=challenger_comparison(d,merged["M15"],cq,r,start,end,challenger["training"])
+    if artifact.get("retention_challenger"):
+        from app.services import native_retention
+        r["retention_challenger"]=native_retention.compare(d,merged["M15"],artifact["retention_challenger"],r,start,end)
     return r
 def cohorts(fields="*"):
     return scoped("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",VERSION).order("observation_date",desc=True)
@@ -294,6 +311,11 @@ async def refresh():
                 audit["incumbent_weights_changed"]=audit["incumbent_weight_hash"]!=digest(previous["q"])
                 prior_replay=previous.get("experience_replay")
                 audit["replay_weights_changed"]=audit["replay_weight_hash"]!=digest(prior_replay["q"]) if prior_replay else None
+            from app.services import native_retention
+            retained=await asyncio.to_thread(native_retention.fit,frames,features,latest)
+            if retained:
+                artifact["retention_challenger"]=retained
+                historical["retention_challenger"]={k:v for k,v in retained.items() if k!="q"}
             from app.services import gold_paper_feedback as feedback
             cutoff=feed.now()
             learned=await asyncio.to_thread(feedback.load,symbol(),cutoff)
