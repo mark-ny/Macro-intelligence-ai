@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { WorkspaceTabs } from "@/components/layout/WorkspaceTabs";
 import { NavProvider } from "@/components/layout/NavContext";
+import { DashboardAutoRefresh } from "@/components/layout/DashboardAutoRefresh";
 import { ChatWidget } from "@/components/chat/ChatWidget";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
           </div>
         </NavProvider>
+        <DashboardAutoRefresh />
         <ChatWidget />
       </body>
     </html>
