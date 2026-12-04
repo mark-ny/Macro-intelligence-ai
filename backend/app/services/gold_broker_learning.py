@@ -268,6 +268,9 @@ def forward(artifact,frozen,instrument=None):
         cq=np.asarray(challenger["q"],dtype=float)
         if cq.shape!=SHAPE or not np.isfinite(cq).all() or challenger["training"].get("version")!=REPLAY_VERSION:raise ValueError("Invalid frozen replay challenger")
         r["experience_replay"]=challenger_comparison(d,merged["M15"],cq,r,start,end,challenger["training"])
+    if artifact.get("retention_challenger"):
+        from app.services import native_retention
+        r["retention_challenger"]=native_retention.compare(d,merged["M15"],artifact["retention_challenger"],r,start,end)
     return r
 def cohorts(fields="*"):
     return scoped("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",VERSION).order("observation_date",desc=True)
@@ -294,6 +297,11 @@ async def refresh():
                 audit["incumbent_weights_changed"]=audit["incumbent_weight_hash"]!=digest(previous["q"])
                 prior_replay=previous.get("experience_replay")
                 audit["replay_weights_changed"]=audit["replay_weight_hash"]!=digest(prior_replay["q"]) if prior_replay else None
+            from app.services import native_retention
+            retained=await asyncio.to_thread(native_retention.fit,frames,features,latest)
+            if retained:
+                artifact["retention_challenger"]=retained
+                historical["retention_challenger"]={k:v for k,v in retained.items() if k!="q"}
             from app.services import gold_paper_feedback as feedback
             cutoff=feed.now()
             learned=await asyncio.to_thread(feedback.load,symbol(),cutoff)
