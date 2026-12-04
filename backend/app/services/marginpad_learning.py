@@ -54,6 +54,9 @@ def forward(artifact,frozen):
         cq=np.asarray(challenger["q"],dtype=float)
         if cq.shape!=SHAPE or not np.isfinite(cq).all():raise ValueError("Invalid replay policy")
         result["experience_replay"]=engine.challenger_comparison(d,bars[:end],cq,result,start,end,challenger["training"])
+    if artifact.get("retention_challenger"):
+        from app.services import native_retention
+        result["retention_challenger"]=native_retention.compare(d,bars[:end],artifact["retention_challenger"],result,start,end)
     return result
 
 async def refresh():
@@ -72,6 +75,11 @@ async def refresh():
             if latest and (sum(parse(b["datetime"])>parse(latest["artifact"]["trained_through"]) for b in bars)<engine.RETRAIN or latest["observation_date"]==bars[-1]["datetime"][:10]):return {"state":"awaiting_new_bars","asset_errors":{}}
             artifact,historical=await asyncio.to_thread(engine.fit,frames,features)
             if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","valid_features":historical["valid_feature_bars"],"holdout_valid_steps":historical["valid_steps"],"asset_errors":{}}
+            from app.services import native_retention
+            retained=await asyncio.to_thread(native_retention.fit,frames,features,latest)
+            if retained:
+                artifact["retention_challenger"]=retained
+                historical["retention_challenger"]={k:v for k,v in retained.items() if k!="q"}
             artifact["provider"]="marginpad";artifact["instrument"]=mp.symbol()
             await asyncio.to_thread(lambda:get_supabase().table("broker_learning_cohorts").upsert({"dataset":mp.dataset(),"symbol":mp.symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":mp.now().isoformat(),"artifact":artifact,"historical":historical},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
             # Confirm the stored artifact matches the trained weights. Do not
@@ -80,6 +88,8 @@ async def refresh():
             if not saved:raise RuntimeError("ModelPersistenceMissing")
             actual=saved[0]["artifact"];audit=saved[0]["historical"]["learning_audit"]
             if digest(actual["q"])!=audit["incumbent_weight_hash"] or digest(actual["experience_replay"]["q"])!=audit["replay_weight_hash"]:raise RuntimeError("ModelPersistenceHashMismatch")
+            memory=actual.get("retention_challenger")
+            if memory and digest(memory["q"])!=memory["weight_hash"]:raise RuntimeError("RetentionPersistenceHashMismatch")
             if audit["incumbent_nonzero_weights"]==0 or audit["replay_nonzero_weights"]==0:return {"state":"frozen_no_nonzero_weights","audit":audit,"asset_errors":{}}
             return {"state":"frozen_verified","audit":audit,"asset_errors":{}}
         except Exception as exc:
