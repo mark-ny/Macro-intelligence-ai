@@ -140,5 +140,8 @@ async def macro_indicators():
 
 
 @app.post("/api/macro-indicators/refresh", dependencies=[Depends(verify_refresh_token)], tags=["Macro Indicators"])
-async def refresh_macro_indicators():
-    return await macro_indicators_service.refresh_indicators()
+async def refresh_macro_indicators(series: str | None = None):
+    if series is not None and series not in macro_indicators_service.SERIES:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail="Unknown macro series")
+    return await macro_indicators_service.refresh_indicators(series)
