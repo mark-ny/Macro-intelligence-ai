@@ -61,3 +61,18 @@ async def test_macro_single_series_isolated(monkeypatch):
     with pytest.raises(ValueError):await macro.refresh_indicators("unknown")
     fetch.side_effect=RuntimeError("provider")
     assert (await macro.refresh_indicators("VIXCLS"))["series_errors"]=={"VIXCLS":"RuntimeError"}
+
+
+def test_adaptive_exits_respect_structure_and_only_use_completed_prefix():
+    from app.services.native_adaptive_exits import levels
+    bars=[{"datetime":(T+timedelta(minutes=15*i)).isoformat(),"high":101.,"low":99.,"close":100.} for i in range(20)]
+    event={"side":1,"entry":100.,"stop":98.,"target":106.}
+    plan=levels(bars,14,event)
+    assert plan and plan["stop"]<=98 and plan["target"]<=106 and plan["planned_gross_r"]>=1.5
+    changed=[dict(b) for b in bars];changed[15]["high"]=10000
+    assert levels(changed,14,event)==plan
+    assert levels(bars,14,{**event,"target":102.}) is None
+    assert levels(bars,14,{**event,"stop":99.9}) is None
+    assert levels(bars,14,{"side":-1,"entry":100.,"stop":102.,"target":94.})["target"]>=94
+    changed[8]["datetime"]=(T+timedelta(minutes=121)).isoformat()
+    assert levels(changed,14,event) is None
