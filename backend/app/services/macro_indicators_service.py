@@ -50,7 +50,7 @@ async def store_observations(db, rows):
     # inserts or counters. Replaying the identical batch cannot duplicate rows.
     for attempt in range(2):
         try:
-            db.table("macro_observations").upsert(rows, on_conflict="series,date").execute()
+            await asyncio.to_thread(lambda: db.table("macro_observations").upsert(rows, on_conflict="series,date").execute())
             return
         except httpx.TransportError:
             if attempt:
@@ -58,13 +58,15 @@ async def store_observations(db, rows):
             await asyncio.sleep(1)
 
 
-async def refresh_indicators() -> dict:
+async def refresh_indicators(series_id: str | None = None) -> dict:
+    if series_id is not None and series_id not in SERIES:
+        raise ValueError("Unknown macro series")
     db = get_supabase()
     errors = {}
     total = 0
-    for series in SERIES:
+    for series in ([series_id] if series_id else SERIES):
         try:
-            observations = await fetch_bank_rate() if series == BOE_SERIES else await _fetch_fred_series(series, days_back=800)
+            observations = await (fetch_bank_rate() if series == BOE_SERIES else _fetch_fred_series(series, days_back=800))
             if not observations:
                 raise ValueError("empty observations")
             rows = [{"series": series, "date": r["date"], "value": r["value"]} for r in observations if isfinite(r["value"])]
