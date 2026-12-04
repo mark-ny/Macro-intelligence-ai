@@ -88,3 +88,23 @@ def test_new_private_routes_reject_unauthenticated():
     for path in ("paper","radar","replay","context-sequential"):
         assert c.get("/api/marginpad/admin/"+path).status_code==401
     assert c.post("/api/lab/admin/academy/NQ/review",json={"note":"Independent review fixture"}).status_code==401
+
+
+def test_calendar_date_only_guard_and_quote_gate():
+    from app.services.research_news_guard import classify
+    from app.services.marginpad_alerts import quote_valid
+    assert not classify([],T)["allowed"]
+    assert not classify([{"importance":"high","scheduled_at":T.date().isoformat(),"release_name":"CPI"}],T)["allowed"]
+    assert classify([{"importance":"high","scheduled_at":(T+timedelta(days=1)).date().isoformat()}],T)["allowed"]
+    s={"direction":"long","entry":100,"entry_limit":101,"stop":98,"targets":[{"price":106}],"expires_at":(T+timedelta(minutes=10)).isoformat()}
+    quote={"state":"recent","price":100.5,"as_of":T.isoformat()}
+    assert quote_valid(s,quote,T)
+    assert not quote_valid(s,{**quote,"price":107},T)
+    assert not quote_valid(s,quote,T+timedelta(seconds=31))
+
+def test_price_acceptance_not_volume_and_shocks():
+    from app.services.marginpad_research_report import profile,scenarios
+    result=profile([{"open":100,"close":101,"low":99,"high":102}]*30)
+    assert len(result["bins"])==24 and all(b["bar_intersections"]==30 for b in result["bins"])
+    assert "Not traded volume" in result["methodology"]
+    assert scenarios(100)[0]["hypothetical_price"]==98
