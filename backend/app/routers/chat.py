@@ -3,7 +3,8 @@ import logging
 from typing import Literal
 from collections import defaultdict
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Depends
+from app.deps import verify_admin
 from pydantic import BaseModel, Field
 
 from app.services import chat_service
@@ -47,6 +48,15 @@ class ChatRequest(BaseModel):
 
 @router.post("/message")
 async def send_message(request: ChatRequest, http_request: Request):
+    return await respond(request,http_request,False)
+
+
+@router.post("/admin/message",dependencies=[Depends(verify_admin)])
+async def admin_message(request: ChatRequest, http_request: Request):
+    return await respond(request,http_request,True)
+
+
+async def respond(request: ChatRequest,http_request: Request,private: bool):
     client_ip = http_request.client.host if http_request.client else "unknown"
     _check_rate_limit(client_ip)
     if sum(len(m.content) for m in request.messages) > 24000:
@@ -54,7 +64,7 @@ async def send_message(request: ChatRequest, http_request: Request):
 
     try:
         reply = await chat_service.get_chat_response(
-            [{"role": m.role, "content": m.content} for m in request.messages]
+            [{"role": m.role, "content": m.content} for m in request.messages],private=private
         )
         return {"reply": reply}
     except chat_service.ChatNotConfigured as exc:
