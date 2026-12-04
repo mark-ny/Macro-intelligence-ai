@@ -114,3 +114,9 @@ async def context_sequential_refresh():
 async def replay(index:int=Query(95,ge=95,le=2399)):
     from app.services import marginpad_replay as service
     return await asyncio.to_thread(service.replay,index)
+
+
+@router.get("/admin/research-report",dependencies=[Depends(verify_admin)])
+async def research_report():
+    from app.services import marginpad_research_report as service
+    return await asyncio.to_thread(service.report)
