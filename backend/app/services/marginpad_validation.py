@@ -1,6 +1,7 @@
 """Prospective NAS100 policy-specific simulated outcome ledger. No alerts/orders."""
 import asyncio
 from datetime import timedelta
+from math import isfinite
 import numpy as np
 from app.config import get_settings
 from app.database import get_supabase
@@ -21,14 +22,45 @@ def pinned():
         if (r.get("forward") or {}).get("status")=="review_required" and r["artifact"].get("rule"):
             return PREFIX+str(r["id"])
     return None
+def deterioration(rows,now):
+    """Fixed-policy forward monitoring, not a calibrated probability model."""
+    data=sorted((r for r in rows if r.get("forward") and now-timedelta(days=365)<=parse(r["frozen_at"])<=now),key=lambda r:parse(r["frozen_at"]))
+    recent=data[-30:];n=len(recent)
+    wins=sum(r["forward"].get("target_win") is True for r in recent)
+    unknown=sum(r["forward"].get("unknown") is True for r in recent)
+    net=0.;peak=0.;drawdown=0.;invalid=0;reasons={}
+    for row in recent:
+        f=row["forward"];reason=f.get("reason","unclassified");reasons[reason]=reasons.get(reason,0)+1
+        value=f.get("net_r")
+        if value is not None:
+            if type(value) not in (float,int) or not isfinite(value):invalid+=1;continue
+            net+=value;peak=max(peak,net);drawdown=max(drawdown,peak-net)
+    stale=not recent or now-parse(recent[-1]["frozen_at"])>timedelta(days=14)
+    failures=[]
+    if n<30:failures.append("insufficient_recent_attempts")
+    if stale:failures.append("stale_evidence")
+    if n==30 and wins<24:failures.append("recent_target_rate_below_gate")
+    if unknown>1:failures.append("unknown_coverage")
+    if n==30 and net<=0:failures.append("nonpositive_recent_net_r")
+    if drawdown>=10:failures.append("recent_drawdown_limit")
+    if invalid:failures.append("invalid_outcome")
+    return {"state":"suspended" if failures else "stable","alert_allowed":not failures,"reasons":failures,
+            "recent_attempts":n,"recent_target_rate":wins/n if n else None,"recent_unknown":unknown,
+            "recent_net_r":net,"recent_drawdown_r":drawdown,"recent_loss_reasons":reasons,
+            "latest_attempt_at":recent[-1]["frozen_at"] if recent else None,
+            "calibration_state":"not_available_no_frozen_probability","automatic_promotion":False}
+
 def report():
     if not mp.enabled():return {"state":"disabled","attempts":0,"eligible":False,"outbound":False}
     version=pinned()
     if not version:return {"state":"awaiting_forward_screened_model","attempts":0,"eligible":False,"outbound":False}
     rows=attempts("frozen_at,forward").eq("version",version).order("frozen_at",desc=True).limit(366).execute().data
     recent=attempts("frozen_at,artifact,forward").eq("version",version).order("frozen_at",desc=True).limit(10).execute().data
-    metrics=evidence(rows,mp.now())
-    return {**metrics,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
+    now=mp.now();valid_rows=[r for r in rows if parse(r["frozen_at"])<=now]
+    metrics=evidence(valid_rows,now);monitor=deterioration(valid_rows,now)
+    metrics["eligible"]=bool(metrics["eligible"] and monitor["alert_allowed"])
+    if not monitor["alert_allowed"]:metrics["state"]="suspended_or_collecting"
+    return {**metrics,"monitor":monitor,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
 
 def candidate(frames,artifact,now):
     bars=frames["M15"]
