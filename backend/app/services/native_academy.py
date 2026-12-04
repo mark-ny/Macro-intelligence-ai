@@ -33,8 +33,12 @@ def enabled(track):
 
 def reference(track):
     engine,read,dataset,symbol=provider(track)
-    rows=query(dataset,symbol,engine.VERSION).order("frozen_at").limit(1).execute().data
-    return rows[0] if rows else None
+    rows=query(dataset,symbol,engine.VERSION).order("frozen_at").limit(12).execute().data
+    attempts=query(dataset,symbol,VERSION,"artifact,historical").order("frozen_at").limit(12).execute().data
+    ended={r["artifact"]["reference_id"] for r in attempts if r["historical"]["state"] in ("no_demonstrated_edge","level9_not_met")}
+    # Keep an active or successful reference pinned; only failed cohorts
+    # allow a later independently frozen cohort, never pooling evidence.
+    return next((r for r in rows if r["id"] not in ended),rows[-1] if rows else None)
 
 def joined(read,art):
     return {f:ctx+read(f,2400 if f=="M15" else 1200,ctx[-1]["datetime"],True) for f,ctx in art["context"].items() if ctx}
@@ -68,30 +72,34 @@ def report(track):
     if not enabled(track):return {"track":track,"state":"disabled"}
     engine,read,dataset,symbol=provider(track);ref=reference(track)
     if not ref:return {"track":track,"symbol":symbol,"state":"awaiting_frozen_model"}
-    saved=query(dataset,symbol,VERSION,"artifact,historical").limit(1).execute().data
+    saved=query(dataset,symbol,VERSION,"artifact,historical").eq("observation_date",ref["observation_date"]).limit(1).execute().data
     f=ref.get("forward") or {};level9=bool(f.get("status")=="review_required" and f.get("valid_steps",0)>=100 and f.get("exposed_steps",0)>=30 and f.get("gap_exposure_steps")==0 and f.get("evaluation_hash"))
     later=read("M15",320,ref["frozen_at"],True)
     observed=sum(feed.parse(b["datetime"])>feed.parse(ref["frozen_at"]) for b in later)
     progress=saved[0]["historical"] if saved and saved[0]["artifact"]["reference_id"]==ref["id"] else {"state":"collecting_forward","windows":0,"required":WINDOWS}
-    reviews=query(dataset,symbol,REVIEW,"artifact").limit(1).execute().data
+    reviews=query(dataset,symbol,REVIEW,"artifact").eq("observation_date",ref["observation_date"]).limit(1).execute().data
     approved=bool(level9 and progress["state"]=="review_required" and reviews and reviews[0]["artifact"]["reference_id"]==ref["id"] and reviews[0]["artifact"]["evidence_hash"]==progress.get("evidence_hash"))
-    return {"track":track,"symbol":symbol,"state":"active","reference_id":ref["id"],"frozen_at":ref["frozen_at"],"level9":{"passed":level9,"state":f.get("status","collecting_forward"),"observed":observed,"required":320,"valid_steps":f.get("valid_steps",0),"exposed_steps":f.get("exposed_steps",0),"candidate_mean_pct":f.get("candidate_mean_pct"),"baseline_mean_pct":f.get("baseline_mean_pct")},"level10":{**{k:v for k,v in progress.items() if k!="samples"},"passed":approved,"review_ready":level9 and progress["state"]=="review_required","reviewed":approved},"automatic_promotion":False,"methodology":"Separate native track, first frozen model only; 320 post-freeze bars for sequential evaluation; 60 later disjoint 17-bar windows after the first 320 reserved bars, with modeled costs, block resampling, coverage and exposure requirements. Research only; not equivalent to daily Academy completion."}
+    return {"track":track,"symbol":symbol,"state":"active","reference_id":ref["id"],"reference_date":ref["observation_date"],"frozen_at":ref["frozen_at"],"level9":{"passed":level9,"state":f.get("status","collecting_forward"),"observed":observed,"required":320,"valid_steps":f.get("valid_steps",0),"exposed_steps":f.get("exposed_steps",0),"candidate_mean_pct":f.get("candidate_mean_pct"),"baseline_mean_pct":f.get("baseline_mean_pct"),"competition":{"incumbent":f.get("candidate_mean_pct"),"replay":(f.get("experience_replay") or {}).get("candidate_mean_pct"),"replay_state":(f.get("experience_replay") or {}).get("comparison"),"loss_reasons":f.get("loss_reasons",{})}},"level10":{**{k:v for k,v in progress.items() if k!="samples"},"passed":approved,"review_ready":level9 and progress["state"]=="review_required","reviewed":approved},"automatic_promotion":False,"methodology":"Separate native track, chronologically pinned frozen model, next cohort only after failure; 320 post-freeze bars for sequential evaluation; 60 later disjoint 17-bar windows after the first 320 reserved bars, with modeled costs, block resampling, coverage and exposure requirements. Research only; not equivalent to daily Academy completion."}
 
 def collect(track):
     if not enabled(track):return {"state":"disabled"}
     engine,read,dataset,symbol=provider(track);ref=reference(track)
     if not ref:return {"state":"awaiting_frozen_model"}
-    old=query(dataset,symbol,VERSION,"id,artifact,historical").limit(1).execute().data
+    old=query(dataset,symbol,VERSION,"id,artifact,historical").eq("observation_date",ref["observation_date"]).limit(1).execute().data
     if old and old[0]["historical"]["state"]!="collecting_forward":return {"state":old[0]["historical"]["state"]}
-    frames=joined(read,ref["artifact"])
-    if set(frames)!={"M15","H1","H4"}:return {"state":"collecting_history"}
-    progress=windows(frames,engine.features,ref["artifact"],ref["frozen_at"])
+    f=ref.get("forward") or {}
+    if ref.get("forward") is not None and f.get("status")!="review_required":
+        progress={"state":"level9_not_met","windows":0,"required":WINDOWS,"samples":[],"evidence_hash":digest([])}
+    else:
+        frames=joined(read,ref["artifact"])
+        if set(frames)!={"M15","H1","H4"}:return {"state":"collecting_history"}
+        progress=windows(frames,engine.features,ref["artifact"],ref["frozen_at"])
     db=get_supabase();artifact={"reference_id":ref["id"],"frozen_at":ref["frozen_at"]}
     if old:
         if old[0]["artifact"]!=artifact:raise ValueError("ReferenceChanged")
         # Never rewrite already observed window prefixes if the provider revises or backfills history.
         previous=old[0]["historical"].get("samples",[])
-        if progress["samples"][:len(previous)]!=previous:raise ValueError("FrozenWindowPrefixChanged")
+        if progress["state"]!="level9_not_met" and progress["samples"][:len(previous)]!=previous:raise ValueError("FrozenWindowPrefixChanged")
         db.table("broker_learning_cohorts").update({"historical":progress}).eq("id",old[0]["id"]).eq("dataset",dataset).eq("symbol",symbol).eq("version",VERSION).eq("historical->>state","collecting_forward").execute()
     else:
         db.table("broker_learning_cohorts").upsert({"dataset":dataset,"symbol":symbol,"version":VERSION,"observation_date":ref["observation_date"],"frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":progress},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute()
@@ -110,5 +118,5 @@ def review(track,note):
     r=report(track)
     if not r.get("level10",{}).get("review_ready"):raise ValueError("IndependentEvidenceNotMatured")
     _,_,dataset,symbol=provider(track)
-    saved=get_supabase().table("broker_learning_cohorts").upsert({"dataset":dataset,"symbol":symbol,"version":REVIEW,"observation_date":feed.now().date().isoformat(),"frozen_at":feed.iso(feed.now()),"artifact":{"reference_id":r["reference_id"],"evidence_hash":r["level10"]["evidence_hash"],"note":note.strip()},"historical":{"reviewed":True,"automatic_promotion":False}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute()
+    saved=get_supabase().table("broker_learning_cohorts").upsert({"dataset":dataset,"symbol":symbol,"version":REVIEW,"observation_date":r["reference_date"],"frozen_at":feed.iso(feed.now()),"artifact":{"reference_id":r["reference_id"],"evidence_hash":r["level10"]["evidence_hash"],"note":note.strip()},"historical":{"reviewed":True,"automatic_promotion":False}},on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute()
     return {"state":"review_recorded" if saved.data else "already_reviewed_today","automatic_promotion":False}
