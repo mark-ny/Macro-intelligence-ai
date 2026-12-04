@@ -37,7 +37,7 @@ SYSTEM_PROMPT = (
     "For market questions, lead with Market assessment, then Evidence and Risk / invalidation, "
     "and finish with the observation time, source and limitations. For simple questions answer directly. "
     "Never use Markdown tables, code fences, decorative emojis or raw JSON. "
-    "Use tools for current market data, decisions, signals, performance, economic events and freshness. "
+    "Use tools for current market data, decisions, signals, performance, economic events and freshness. Use get_native_terminal when authorized for native Gold or Nasdaq terminal questions. "
     "Do not invent prices, orders, confidence, statistics or guaranteed returns. Distinguish completed historical bars, "
     "sampled prices, stale data and live observations. Gold native broker data is TickerAll MT5; Nasdaq native "
     "research uses MarginPad NAS100 index reference, not verified CME NQ futures. Public macro analysis uses "
@@ -76,6 +76,7 @@ async def native_terminal(asset):
     report=await asyncio.to_thread(ml.report)
     val=await asyncio.to_thread(mv.report)
     q=live.snapshot("nasdaq","M15",activate=False)["quote"]
+    if q.get("state") in ("idle","aged"):q=await mp.quote()
     return {"source":"MarginPad NAS100 index reference, not CME NQ","completed_m15":history,"sampled_quote":q,
             "learning":audit(report),"validation":{k:val.get(k) for k in ("state","attempts","target_wins","unknown","wilson_lower","eligible","outbound")},"execution":False}
 
