@@ -43,7 +43,7 @@ function ChartWorkspace({data,signal=null,frame="daily",liveQuote=null,forming=n
  const [tool,setTool]=useState<Tool>("cursor"),[drawings,setDrawings]=useState<Drawing[]>([]),[anchor,setAnchor]=useState<Point|null>(null),[second,setSecond]=useState<Point|null>(null);
  const [loaded,setLoaded]=useState(false),[snap,setSnap]=useState(false),[hideDrawings,setHideDrawings]=useState(false),[grid,setGrid]=useState(true),[band,setBand]=useState(false),[ema200,setEma200]=useState(false),[showAtr,setAtr]=useState(false),[priceScale,setPriceScale]=useState(1),[priceShift,setPriceShift]=useState(0),[showCrosshair,setCrosshair]=useState(true);
  const storageKey="macro-chart-drawings-v2:"+data.asset+":"+frame;
- useEffect(()=>{setDrawings(readDrawings(storageKey));setLoaded(true)},[storageKey]);
+ useEffect(()=>{const timer=window.setTimeout(()=>{setDrawings(readDrawings(storageKey));setLoaded(true)},0);return()=>window.clearTimeout(timer)},[storageKey]);
  useEffect(()=>{if(loaded)try{localStorage.setItem(storageKey,JSON.stringify(drawings))}catch{/* local storage disabled */}},[drawings,loaded,storageKey]);
  const [hover,setHover]=useState<{index:number;price:number}|null>(null),[expanded,setExpanded]=useState(false);
  const svg=useRef<SVGSVGElement>(null);const drag=useRef<{x:number;offset:number}|null>(null);const axisDrag=useRef<{y:number;scale:number}|null>(null);
