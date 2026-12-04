@@ -1,6 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import {createClient} from "@/lib/supabase/client";
+import type {Session} from "@supabase/supabase-js";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const STORAGE_KEY = "mia_chat_messages";
@@ -22,6 +24,15 @@ const initial: ChatState = { messages: [], loading: false, error: null };
 let state = initial;
 let initialized = false;
 let requestId = 0;
+let scope="public";
+let authReady:Promise<void>|null=null;
+function applySession(session:Session|null){
+ const next=session?.user.app_metadata?.macro_admin===true?"admin:"+session.user.id:"public";
+ if(next===scope)return;
+ scope=next;requestId++;activeRequest?.abort();activeRequest=null;
+ publish({messages:next==="public"?readMessages():[],loading:false,error:null});
+}
+
 let activeRequest: AbortController | null = null;
 const listeners = new Set<() => void>();
 
@@ -40,7 +51,7 @@ function readMessages(): ChatMessage[] {
 
 function publish(patch: Partial<ChatState>, persist = false) {
   state = { ...state, ...patch };
-  if (persist) {
+  if (persist && scope==="public") {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.messages.slice(-MAX_STORED_MESSAGES)));
     } catch {
@@ -54,6 +65,9 @@ function initialize() {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
   state = { ...initial, messages: readMessages() };
+  const auth=createClient().auth;
+  auth.onAuthStateChange((_event,session)=>applySession(session));
+  authReady=auth.getSession().then(({data})=>applySession(data.session)).catch(()=>{});
 }
 
 function subscribe(listener: () => void) {
@@ -72,12 +86,17 @@ function getServerSnapshot() {
 
 async function sendMessage(text: string) {
   initialize();
+  await authReady;
   const trimmed = text.trim();
   if (!trimmed || state.loading) return;
   if (trimmed.length > 4000) {
     publish({ error: "Please keep your message under 4,000 characters." });
     return;
   }
+  const {data:{session}}=await createClient().auth.getSession();
+  applySession(session);
+  if(state.loading)return;
+  const privateMode=scope.startsWith("admin:")&&!!session;
   const id = ++requestId;
   const controller = new AbortController();
   activeRequest = controller;
@@ -89,9 +108,9 @@ async function sendMessage(text: string) {
     while (history.length > 1 && history.reduce((sum, m) => sum + m.content.length, 0) > 24000) {
       history.shift();
     }
-    const res = await fetch(`${BASE_URL}/api/chat/message`, {
+    const res = await fetch(`${BASE_URL}/api/chat/${privateMode?"admin/":""}message`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json",...(privateMode&&session?{Authorization:"Bearer "+session.access_token}:{}) },
       signal: controller.signal,
       body: JSON.stringify({ messages: history.map(m => ({ ...m, content: m.content.slice(0, 4000) })) }),
     });
