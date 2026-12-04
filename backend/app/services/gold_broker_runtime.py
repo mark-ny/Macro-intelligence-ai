@@ -28,8 +28,8 @@ async def notify(candidate=None,event=None):
     if candidate:
         if feed.now()>=feed.parse(candidate["expires_at"]) or not candidate.get("accuracy_gate"):return
         key="broker-gold:v1:"+scope+":"+paper.setup_key(candidate)+":"+fingerprint
-        body=(f"MT5 GOLD | EXPERIMENTAL RESEARCH\n{learning.symbol()} · {candidate['direction'].upper()} · {candidate['model']}\n"
-              f"Observed bid/ask: {candidate['bid']:.3f} / {candidate['ask']:.3f}\nReference {candidate['entry']:.3f} | SL {candidate['stop']:.3f} | TP {candidate['target']:.3f}\n"
+        body=(f"MACRO INTELLIGENCE AI\nGold · MT5 research alert\n────────────────────\n\n{learning.symbol()} · {candidate['direction'].upper()} · {candidate['model']}\n"
+              f"\nKEY LEVELS\n• Observed bid/ask: {candidate['bid']:.3f} / {candidate['ask']:.3f}\n• Reference {candidate['entry']:.3f}\n• SL {candidate['stop']:.3f}\n• TP {candidate['target']:.3f}\n\nEVIDENCE & RISK\n"
               f"Estimated net R:R {candidate['net_rr']:.2f} · quote {candidate['quote_at']}\n"
               "Model-specific paper evidence passed the research gate; no guaranteed accuracy or actual fill. Verify current price and risk.")
         payload={"kind":"broker_gold_research","symbol":learning.symbol(),"candidate":candidate}
@@ -37,7 +37,7 @@ async def notify(candidate=None,event=None):
         eid,kind,p=event
         if kind=="opened" or not p.get("accuracy_gate"):return # only report lifecycle of evidence-gated entries
         key="broker-paper:v1:"+scope+":"+eid+":"+fingerprint
-        body=f"MT5 GOLD | PAPER LAB {kind.upper()}\n{learning.symbol()} · {p.get('reason')}\n"
+        body=f"MACRO INTELLIGENCE AI\nGold paper laboratory\n────────────────────\n\n{kind.upper()}\n{learning.symbol()} · {p.get('reason')}\n"
         if p.get("pnl") is not None:body+=f"Simulated net P&L USD {p['pnl']:.2f}\n"
         body+="Sampled quote simulation only. No broker order or actual fill."
         payload={"kind":"broker_paper_"+kind,"symbol":learning.symbol(),"event":p}
