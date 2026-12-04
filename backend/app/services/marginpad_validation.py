@@ -27,7 +27,8 @@ def report():
     if not version:return {"state":"awaiting_forward_screened_model","attempts":0,"eligible":False,"outbound":False}
     rows=attempts("frozen_at,forward").eq("version",version).order("frozen_at",desc=True).limit(366).execute().data
     recent=attempts("frozen_at,artifact,forward").eq("version",version).order("frozen_at",desc=True).limit(10).execute().data
-    return {**evidence(rows,mp.now()),"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and evidence(rows,mp.now())["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
+    metrics=evidence(rows,mp.now())
+    return {**metrics,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
 
 def candidate(frames,artifact,now):
     bars=frames["M15"]
