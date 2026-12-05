@@ -223,7 +223,9 @@ async def provider_quality():
                 bars=[{**b,"datetime":b.get("datetime",b.get("bar_start"))} for b in rows]
                 bars.sort(key=lambda b:b["datetime"] or "")
                 results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
-        return {"reports":results,"cme_nq_verified":False,"live_failover_enabled":False}
+        try:spot=continuity.stored_spot_reference(feed.now())
+        except Exception:spot=continuity.daily_spot_reference([],feed.now())
+        return {"reports":results,"spot_reference":spot,"cme_nq_verified":False,"live_failover_enabled":False}
     return await asyncio.to_thread(load)
 
 
