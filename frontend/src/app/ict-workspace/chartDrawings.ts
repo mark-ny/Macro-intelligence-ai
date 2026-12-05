@@ -47,3 +47,15 @@ export function drawOverlay(target:Parameters<IPrimitivePaneRenderer["draw"]>[0]
  ctx.restore();
  });
 }
+
+
+// A completed placement disarms the tool unless the user explicitly enables
+// repeated drawing. Multi-anchor tools remain active until the last anchor.
+export function advancePlacement(tool:Tool,pending:Point[],point:Point,stay:boolean):{tool:Tool;pending:Point[];completed:Point[]|null}{
+ const count=pointsNeeded(tool);
+ if(count===0)return {tool,pending:[],completed:null};
+ const anchors=[...pending,point];
+ if(anchors.length<count)return {tool,pending:anchors,completed:null};
+ if(tool==="position"&&(anchors[0].price===anchors[1].price||(anchors[1].price-anchors[0].price)*(anchors[2].price-anchors[0].price)>=0))return {tool,pending:[],completed:null};
+ return {tool:stay?tool:"cursor",pending:[],completed:anchors};
+}

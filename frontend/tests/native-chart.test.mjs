@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeBars,heikin,average,computeStudy,studyNames} from "../src/app/ict-workspace/chartStudies.ts";
-import {pointsNeeded,nearestAnchor} from "../src/app/ict-workspace/chartDrawings.ts";
+import {pointsNeeded,nearestAnchor,advancePlacement,toolList} from "../src/app/ict-workspace/chartDrawings.ts";
 const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
 test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
  const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
@@ -31,4 +31,26 @@ test("drawing anchors are individually addressable",()=>{
  assert.equal(pointsNeeded("level"),1);
  assert.equal(pointsNeeded("channel"),3);
  assert.deepEqual(nearestAnchor([{kind:"trend",a,b}],{x:20,y:110},p=>({x:p===a?0:20,y:p.price})),{index:0,anchor:1});
+});
+
+
+test("each drawing tool completes once then returns to crosshair",()=>{
+ const points=[{date:bars[0].datetime,price:100},{date:bars[1].datetime,price:90},{date:bars[2].datetime,price:120}];
+ for(const [id] of toolList){
+  const n=pointsNeeded(id);if(!n)continue;
+  let state={tool:id,pending:[],completed:null};
+  for(let i=0;i<n;i++){
+   state=advancePlacement(state.tool,state.pending,points[i],false);
+   assert.equal(state.tool,i===n-1?"cursor":id,id);
+   assert.equal(state.completed!==null,i===n-1,id);
+  }
+  assert.equal(state.completed.length,n,id);
+  assert.deepEqual(state.pending,[],id);
+  assert.equal(advancePlacement(state.tool,state.pending,points[0],false).completed,null,id);
+ }
+});
+test("repeat drawing is explicit and invalid position does not disarm",()=>{
+ const a={date:bars[0].datetime,price:100},b={date:bars[1].datetime,price:90},c={date:bars[2].datetime,price:80};
+ assert.equal(advancePlacement("level",[],a,true).tool,"level");
+ assert.deepEqual(advancePlacement("position",[a,b],c,false),{tool:"position",pending:[],completed:null});
 });
