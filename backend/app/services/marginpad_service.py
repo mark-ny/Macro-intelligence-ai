@@ -142,8 +142,10 @@ async def collect(frame,mode="recent"):
             if old:end=native.parse(old[0]["datetime"])-timedelta(milliseconds=1)
         elif mode=="repair":
             old=await asyncio.to_thread(rows,frame,600)
-            gaps=native.gap_candidates(old,frame,now()) if frame in LEARNING else []
-            if not gaps:return {"state":"no_short_gap","count":0}
+            from app.services import broker_session_calendar as calendar
+            intervals=calendar.windows(symbol(),now(),"marginpad")
+            gaps=(calendar.repair_gaps(old,FRAMES[frame]*60,now(),intervals) if intervals is not None else native.gap_candidates(old,frame,now())) if frame in LEARNING else []
+            if not gaps:return {"state":"no_short_gap","count":0,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic"}
             a,b=gaps[0];end=b
         if end:params["end"]=int(end.timestamp()*1000)
         bars=normalize(await get("/api/bot/v1/klines",params),frame,now(),end)
@@ -160,7 +162,7 @@ async def collect(frame,mode="recent"):
                 cutoff=native.parse(latest[-1]["datetime"])-timedelta(minutes=96*FRAMES[frame])
                 bars=[r for r in bars if native.parse(r["bar_start"])>=cutoff]
         await asyncio.to_thread(store,frame,bars)
-        return {"state":"stored" if bars else "unresolved","count":len(bars),"mode":mode,"frame":frame,"calendar_verified":False}
+        return {"state":"stored" if bars else "unresolved","count":len(bars),"mode":mode,"frame":frame,"calendar_verified":False,"calendar_mode":"operator_reviewed" if mode=="repair" and intervals is not None else "heuristic" if mode=="repair" else "not_used"}
 
 async def quote():
     if not enabled():return {"state":"disabled","price":None}
