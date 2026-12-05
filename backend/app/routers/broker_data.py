@@ -13,8 +13,14 @@ Frame=Literal["M1","M5","M15","M30","H1","H4","D1","W1","MN1"]
 @router.get("/admin/status",dependencies=[Depends(verify_admin)])
 async def status():
     s=get_settings()
+    from app.services import broker_session_calendar as calendar,provider_continuity as continuity
+    symbols=feed.symbols()
+    references={}
+    for symbol in symbols:
+        try:references[symbol]=await asyncio.to_thread(continuity.gold,symbol)
+        except Exception:references[symbol]=continuity.report("tickerall",symbol,None)
     return {"enabled":s.tickerall_enabled,"configured":feed.configured(),"history_enabled":s.tickerall_history_enabled,"stream_enabled":s.tickerall_stream_enabled,
-            "symbols":feed.symbols(),"recovery":feed.recovery_status(),"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
+            "symbols":symbols,"recovery":feed.recovery_status(),"session_calendars":{symbol:calendar.status(symbol,feed.now()) for symbol in symbols},"continuity":references,"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
 
 @router.get("/admin/discover",dependencies=[Depends(verify_admin)])
 async def discover():
