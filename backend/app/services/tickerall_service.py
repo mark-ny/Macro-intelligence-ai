@@ -147,6 +147,8 @@ async def recover():
             reason=str(exc) if isinstance(exc,FeedError) else "BrokerReconnectUnconfirmed"
             RECOVERY["failures"]+=1
             RECOVERY["last_error"]=reason
+            import logging
+            logging.getLogger(__name__).warning("TickerAll reconnect: %s",reason)
             if RECOVERY["state"]!="operator_action_required":
                 RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+max(rate_wait,min(1800,120*2**min(RECOVERY["failures"]-1,4))))
             raise FeedError(reason) from None
@@ -342,6 +344,9 @@ async def scheduled():
         counts=await asyncio.to_thread(learning_counts,symbol)
         states={j["timeframe"]:j["status"] for j in await asyncio.to_thread(jobs) if j["symbol"]==symbol}
         operation,frame=scheduled_plan(slot,counts,states)
+        # First successful recovery refreshes current M15 before resuming rotation.
+        if RECOVERY.get("state") in ("retry_wait","operator_action_required","credential_or_opt_in_required","reconnecting"):
+            operation,frame="recent","M15"
         if operation=="recent":result=await recent(symbol,frame)
         elif operation=="repair":result=await repair_recent_gap(symbol,frame,slot//8)
         else:result=await backfill(symbol,frame)
