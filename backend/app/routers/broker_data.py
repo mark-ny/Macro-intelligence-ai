@@ -205,3 +205,23 @@ async def nasdaq_learning_status():
 async def nasdaq_learning_refresh():
     from app.services import nasdaq_broker_learning as nasdaq
     return await nasdaq.refresh()
+
+
+@router.get("/admin/provider-quality",dependencies=[Depends(verify_admin)])
+async def provider_quality():
+    from app.services import provider_continuity as continuity,marginpad_service as mp
+    def load():
+        results=[]
+        if feed.configured():
+            for symbol in feed.symbols():
+                for frame in ("M15","H1","H4"):
+                    bars=feed.history(symbol,frame)["bars"]
+                    results.append({"timeframe":frame,**continuity.quality_report("tickerall",symbol,bars,feed.FRAMES[frame],feed.now())})
+        if mp.enabled():
+            for frame in ("M15","H1","H4"):
+                rows=mp.rows(frame,limit=600)
+                bars=[{**b,"datetime":b.get("datetime",b.get("bar_start"))} for b in rows]
+                bars.sort(key=lambda b:b["datetime"] or "")
+                results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
+        return {"reports":results,"cme_nq_verified":False,"live_failover_enabled":False}
+    return await asyncio.to_thread(load)
