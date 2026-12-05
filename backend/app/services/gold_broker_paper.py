@@ -109,7 +109,7 @@ def advance(state,paused,quote,candidate,now):
             for field in ("specialist_version","specialist_score","specialist_votes","specialist_context"):active[field]=candidate[field]
         if candidate.get("entry_regime"):active["entry_regime"]=candidate["entry_regime"]
         if candidate.get("feedback_evidence"):active["feedback_evidence"]=candidate["feedback_evidence"]
-        active["accuracy_gate"]=validation.evidence(s["validation"])["alert_eligible"]
+        active["accuracy_gate"]=validation.evidence(s["validation"],now)["alert_eligible"]
     s["active"]=active;s["last_setup"]=sid
     return s,paused,(sid+":opened","opened",active)
 def tick(quote,candidate):
@@ -127,5 +127,5 @@ def report():
     journal=table("broker_paper_journal").order("event_at",desc=True).limit(40).execute().data
     return {"paused":row["paused"],"state":row["state"],"revision":row["revision"],
         "journal":[{k:v for k,v in r.items() if k not in ("dataset","symbol")} for r in journal],
-        "validation":validation.evidence(row["state"].get("validation")),"last_retired_validation":row["state"].get("last_retired_validation"),
+        "validation":validation.evidence(row["state"].get("validation"),feed.now()),"last_retired_validation":row["state"].get("last_retired_validation"),
         "mode":"virtual USD account; units are hypothetical price units, not MT5 lots; no broker orders; sampled quotes may miss intraperiod touches; coverage gap pauses lab without invented P&L"}
