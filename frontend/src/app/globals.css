@@ -1,3 +1,4 @@
+html, body { background: #000000 !important; color: #ffffff; }
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -8,38 +9,25 @@
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 
-/* Color tokens as "R G B" triplets (not hex) so Tailwind's
-   rgb(var(--x) / <alpha-value>) pattern in tailwind.config.ts can apply
-   opacity modifiers like bg-gold/10. Dark is the default and also what
-   unthemed/no-JS visitors see; [data-theme="light"] overrides it. Every
-   existing bg-, text-, and border- class in the app already resolves
-   through these variables, so adding the light values here is what makes the
-   whole app theme-aware — no other component needed to change for this. */
-:root,
-[data-theme="dark"] {
-  --color-bg: 12 15 20;
-  --color-panel: 19 23 31;
-  --color-border: 43 50 63;
-  --color-ink: 230 235 243;
-  --color-muted: 158 170 187;
-  --color-gold: 103 183 255;
-  --color-steel: 102 150 216;
+/* Fixed monochrome application palette; semantic market colors remain distinct. */
+:root, [data-theme="dark"], [data-theme="light"] {
+  --bg: #000000;
+  --text: #ffffff;
+  --color-bg: 0 0 0;
+  --color-panel: 12 12 12;
+  --color-border: 42 42 42;
+  --color-ink: 255 255 255;
+  --color-muted: 154 154 154;
+  --color-gold: 225 225 225;
+  --color-steel: 176 188 208;
   --color-positive: 44 201 155;
   --color-negative: 255 125 137;
+  --metal: linear-gradient(105deg,#050505 0%,#2a2a2a 48%,#4a4a4a 100%);
+  --glass: linear-gradient(135deg,rgba(255,255,255,.12),rgba(0,0,0,.5) 46%,rgba(150,170,200,.1));
+  --silver: linear-gradient(180deg,#fff 0%,#e7e7e7 48%,#cfcfcf 100%);
 }
-
-[data-theme="light"] {
-  --color-bg: 241 245 249;
-  --color-panel: 255 255 255;
-  --color-border: 203 213 225;
-  --color-ink: 27 30 36;
-  --color-muted: 100 107 122;
-  --color-gold: 3 105 161;
-  --color-steel: 43 102 144;
-  --color-positive: 4 120 87;
-  --color-negative: 190 18 60;
-}
-
+html, body { background: #000000; background: var(--bg, #000000); color: #ffffff; color: var(--text, #ffffff); }
+html { scroll-behavior: smooth; }
 body {
   background-color: rgb(var(--color-bg));
   color: rgb(var(--color-ink));
@@ -64,8 +52,8 @@ button:focus-visible,a:focus-visible,select:focus-visible { outline: 2px solid r
 /* Institutional interface: typography, surface rhythm and accessible controls.
    Scope component refinements to workspace content; chart canvas stays native. */
 html { color-scheme: dark; }
-html[data-theme="light"] { color-scheme: light; }
-body { font-feature-settings: "cv02","cv03","cv04"; }
+
+body { font-feature-settings: "cv02","cv03","cv04"; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; overflow-x: hidden; position: relative; }
 .workspace-sidebar { transition: width 180ms ease, transform 180ms ease; }
 .workspace-content { min-width: 0; }
 .workspace-content h1 { font-weight: 650; letter-spacing: -.035em; line-height: 1.2; }
@@ -100,3 +88,58 @@ body { font-feature-settings: "cv02","cv03","cv04"; }
  .workspace-sidebar[data-open="true"] { visibility: visible; }
 }
 @media (max-width: 420px) { .chart-tools { grid-template-columns: repeat(6,minmax(0,1fr)); } }
+
+/* Vesper-inspired visual system. Do not lock scrolling in a data workspace. */
+:where(*, *::before, *::after) { box-sizing: border-box; }
+a { color: inherit; text-decoration: none; }
+button { font-family: inherit; }
+.workspace-sidebar { background: #080808; border-color: rgba(255,255,255,.12); }
+.workspace-topbar { background: #090909; border-color: rgba(255,255,255,.12); }
+.workspace-tabs { background: #050505; border-color: rgba(255,255,255,.12); }
+.workspace-mobile-scrim { background: rgba(8,8,8,.42); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.workspace-content h1 { font-weight: 500; letter-spacing: -.045em; }
+.workspace-content h2 { font-weight: 550; letter-spacing: -.025em; }
+.workspace-content :is(section,article).bg-panel, .terminal-panel {
+  background: #0a0a0a;
+  border-color: rgba(255,255,255,.14);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+}
+.terminal-panel-heading { border-color: rgba(255,255,255,.12); }
+.auth-card { background: #080808; border-color: rgba(255,255,255,.16); border-radius: 10px; box-shadow: 0 18px 70px rgba(255,255,255,.035); }
+.auth-heading { font-weight: 500; letter-spacing: -.045em; }
+.auth-heading em, .terminal-title em { font-family: "Instrument Serif","Times New Roman",Times,serif; font-weight: 400; font-style: italic; font-size: 1.08em; color: #9a9a9a; letter-spacing: -.03em; }
+.workspace-sidebar .nav-item, .workspace-tabs nav a {
+  border: 1px solid transparent; border-radius: 7px; position: relative; overflow: hidden;
+  transition: background .35s ease,border-color .35s ease,box-shadow .35s ease,color .35s ease;
+}
+.workspace-sidebar .nav-item[aria-current], .workspace-tabs nav a[aria-current] {
+  background: var(--metal); border-color: rgba(198,198,198,.55); color: #f3f3f3; box-shadow: none;
+}
+.workspace-sidebar .nav-item:hover, .workspace-tabs nav a:hover {
+  background: linear-gradient(105deg,#111,#3a3a3a 45%,#6a6a6a); border-color: rgba(235,235,235,.75); color: #fff; box-shadow: 0 0 18px rgba(200,210,230,.12);
+}
+.workspace-sidebar .nav-item::before, .workspace-tabs nav a::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg,transparent 30%,rgba(255,255,255,.16) 50%,transparent 70%);
+  transform: translateX(-120%); transition: transform .6s ease;
+}
+.workspace-sidebar .nav-item:hover::before, .workspace-tabs nav a:hover::before { transform: translateX(120%); }
+/* Only actual controls; do not style financial badges, candles or chart canvases. */
+:is(button,a).bg-gold.text-bg { background: var(--silver); color: #111; border: 1px solid #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.95); border-radius: 6px; }
+:is(button,a).bg-gold.text-bg:not(:disabled):hover { background: linear-gradient(180deg,#fff,#f3f6ff 42%,#d5def2); color: #111; border-color: #f2f6ff; box-shadow: inset 0 1px 0 #fff,0 0 22px rgba(186,208,255,.35),0 8px 18px rgba(255,255,255,.12); }
+:is(.workspace-content,.auth-card,.workspace-topbar) :is(button,a).border.border-border.bg-panel { background: var(--glass); border-color: rgba(198,198,198,.45); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+:is(.workspace-content,.auth-card,.workspace-topbar) :is(button,a).border.border-border.bg-panel:not(:disabled):hover { border-color: rgba(220,230,255,.75); box-shadow: inset 0 1px 0 rgba(255,255,255,.22),0 0 20px rgba(170,200,255,.15); }
+:is(button,a).bg-gold.text-bg, :is(.workspace-content,.auth-card,.workspace-topbar) :is(button,a).border.border-border.bg-panel { transition: background .35s ease,border-color .35s ease,box-shadow .35s ease,color .35s ease; }
+.auth-card input:not([type="checkbox"]):not([type="radio"]), .workspace-content :is(input,select,textarea).border-border { border-color: rgba(255,255,255,.2); }
+.workspace-content :is(button,a,input,select,textarea):focus-visible, .workspace-sidebar :is(button,a):focus-visible { outline-color: #d5def2; }
+.terminal-badge { display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px; border-radius: 5px; background: linear-gradient(90deg,#7d7d7d 0%,#2a2a2a 52%,#0a0a0a 100%); color: #f2f2f2; font-size: 12px; font-weight: 400; letter-spacing: -.01em; }
+.workspace-enter { opacity: 1; animation: workspace-in 1.05s cubic-bezier(.16,1,.3,1) both; animation-delay: var(--d,.08s); }
+@keyframes workspace-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media(min-width:1600px) { .workspace-content { padding: 28px 40px; } }
+@media(max-width:1023px) { .workspace-sidebar[data-open="true"] { box-shadow: 20px 0 70px rgba(0,0,0,.5); } }
+@media(prefers-reduced-motion:reduce) {
+ html { scroll-behavior: auto; }
+ *,*::before,*::after { animation: none !important; transition: none !important; }
+ .workspace-enter { opacity: 1; transform: none; }
+}
