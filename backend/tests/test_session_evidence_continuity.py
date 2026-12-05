@@ -49,3 +49,35 @@ def test_calendar_review_is_private():
     from fastapi.testclient import TestClient
     from app.main import app
     assert TestClient(app).post("/api/broker-data/admin/calendar-review",json={"provider":"tickerall","symbol":"GOLD","document":"{}"}).status_code==401
+
+
+@pytest.mark.asyncio
+async def test_operator_check_and_recovery_use_distinct_account_paths(monkeypatch):
+    from app.routers import broker_data
+    monkeypatch.setattr(feed,"configured",lambda:True)
+    monkeypatch.setattr(feed,"recovery_status",lambda:{"state":"connected"})
+    account=AsyncMock(return_value={"hot":True,"demo":True,"broker":"mt5"})
+    monkeypatch.setattr(feed,"account",account)
+    assert (await broker_data.connection_check())["state"]=="connected"
+    account.assert_awaited_once_with(require_hot=False)
+    account.reset_mock()
+    assert (await broker_data.reconnect())["state"]=="connected"
+    account.assert_awaited_once_with()
+
+def test_operator_controls_require_admin():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client=TestClient(app)
+    assert client.get("/api/broker-data/admin/connection-check").status_code==401
+    assert client.post("/api/broker-data/admin/reconnect").status_code==401
+    assert client.get("/api/broker-data/admin/provider-quality").status_code==401
+
+def test_gold_evidence_freshness_fails_closed():
+    from app.services import gold_signal_validation as v
+    s=v.empty("fixture:incumbent")
+    s.update(outcomes=100,target_wins=100,net_r=100.,days=[str(i) for i in range(20)],
+             recent=[{"win":1,"unknown":0,"net_r":1.,"closed_at":T.isoformat()} for _ in range(30)])
+    assert v.evidence(s,T)["alert_eligible"]
+    assert not v.evidence(s,T+timedelta(days=15))["alert_eligible"]
+    assert not v.evidence(s,T-timedelta(seconds=1))["alert_eligible"]
+    assert v.evidence(s,T+timedelta(days=15))["drift_state"]=="stale_evidence"
