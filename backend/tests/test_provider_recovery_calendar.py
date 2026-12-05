@@ -12,6 +12,7 @@ async def test_reconnect_root_survives_cooldown_and_manual_recovery(monkeypatch)
     s=SimpleNamespace(tickerall_account_id="demo",tickerall_auto_reconnect_enabled=True,tickerall_demo_investor_password="fixture-password",tickerall_api_key="fixture-key")
     monkeypatch.setattr(feed,"get_settings",lambda:s)
     monkeypatch.setattr(feed,"RECOVERY",{"state":"idle","next_attempt":0.,"failures":0})
+    monkeypatch.setattr(feed,"GET_COOLDOWN",{"until":0.})
     monkeypatch.setattr(feed,"ROSTER_CACHE",{"account":None,"checked":-1e9})
     cold={"id":"demo","broker":"mt5","isDemo":True,"hot":False}
     roster=AsyncMock(return_value=cold)
