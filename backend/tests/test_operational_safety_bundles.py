@@ -89,3 +89,9 @@ def test_cme_endpoint_private_and_no_store():
     response=TestClient(app).get("/api/marginpad/admin/cme-positioning")
     assert response.status_code==401
     assert response.headers["cache-control"]=="no-store"
+
+
+def test_gold_adaptive_risk_only_reduces_and_halts():
+    assert paper.risk_fraction({"equity":10000,"peak_equity":10000},{})==paper.RISK
+    assert paper.risk_fraction({"equity":9500,"peak_equity":10000},{"entry_regime":"aligned_volatile"})==paper.RISK*.25
+    assert paper.risk_fraction({"equity":9000,"peak_equity":10000},{})==0.
