@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     marginpad_api_key: str = ""
     marginpad_nasdaq_symbol: str = ""
     marginpad_history_enabled: bool = True
+    marginpad_session_calendar_json: str = ""
     marginpad_derivatives_enabled: bool = True
     marginpad_requests_per_minute: int = 12
     tickerall_enabled: bool = False

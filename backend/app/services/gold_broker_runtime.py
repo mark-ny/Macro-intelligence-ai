@@ -27,6 +27,8 @@ async def notify(candidate=None,event=None):
     fingerprint=destination_hash(token,chat)[:16];scope=feed.dataset()[:12]
     if candidate:
         if feed.now()>=feed.parse(candidate["expires_at"]) or not candidate.get("accuracy_gate"):return
+        from app.services import broker_session_calendar as calendar
+        if calendar.status(learning.symbol(),feed.now())["state"] in ("reviewed_closed","review_required"):return
         from app.services.research_news_guard import check
         if not (await check(feed.now()))["allowed"]:return
         if feed.now()>=feed.parse(candidate["expires_at"]):return
@@ -78,6 +80,9 @@ async def paper_loop():
             # bar thesis beyond its original validity window.
             if candidate:
                 candidate["expires_at"]=min(candidate["expires_at"],candidates[0]["expires_at"])
+            if candidate:
+                from app.services import broker_session_calendar as calendar
+                if calendar.status(learning.symbol(),feed.now())["state"] in ("reviewed_closed","review_required"):candidate=None
             event=await asyncio.to_thread(paper.tick,quote,candidate)
             if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id") and event[2].get("accuracy_gate"):await notify(candidate={**candidate,"accuracy_gate":True,"entry":event[2]["entry"]})
             if event:await notify(event=event)

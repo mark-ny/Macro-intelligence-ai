@@ -59,7 +59,9 @@ async def run():
             # Exception strings can contain headers or remote data.
             diagnostic=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
             STATE.update(state="reconnecting",diagnostic=diagnostic)
-        await asyncio.sleep(delay);delay=min(delay*2,120)
+        # Share broker cooldown with REST collectors; clear stale quotes immediately.
+        QUOTES.clear();FORMING.clear()
+        await asyncio.sleep(feed.retry_delay(delay));delay=min(delay*2,120)
 
 def start():
     global TASK

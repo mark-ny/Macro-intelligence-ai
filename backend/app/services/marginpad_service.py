@@ -16,6 +16,10 @@ SYMBOLS=("NAS100",)  # documented Nasdaq 100 index simulator; never auto-map ali
 LOCK=asyncio.Lock()
 RATE_LOCK=asyncio.Lock()
 HITS=deque()
+COOLDOWN={"until":0.,"diagnostic":None}
+def retry_remaining():
+    from math import ceil
+    return max(0,ceil(COOLDOWN["until"]-time.monotonic()))
 class MarginError(Exception):pass
 def now():return datetime.now(timezone.utc)
 def symbol():
@@ -30,13 +34,19 @@ async def get(path,params=None):
     for attempt in range(2):
         async with RATE_LOCK:
             t=time.monotonic()
+            if retry_remaining():raise MarginError("ProviderRateCooldown")
             while HITS and t-HITS[0]>=60:HITS.popleft()
             if len(HITS)>=max(1,min(30,get_settings().marginpad_requests_per_minute)):raise MarginError("LocalRateLimit")
             HITS.append(t)
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=5),follow_redirects=False) as client:
                 async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json",**({"X-API-Key":get_settings().marginpad_api_key} if path=="/api/bot/v1/markets" and get_settings().marginpad_api_key else {})}) as r:
-                    if r.status_code>=500 and attempt==0:continue
+                    if r.status_code==429:
+                        wait=native.retry_after(r)
+                        COOLDOWN.update(until=max(COOLDOWN["until"],time.monotonic()+wait),diagnostic="HTTPStatus429")
+                        raise MarginError("HTTPStatus429")
+                    if r.status_code>=500 and attempt==0:
+                        await asyncio.sleep(1);continue
                     if r.status_code!=200:
                         # Never log provider error bodies (they may contain private details).
                         code="HTTPStatus"+str(r.status_code)
@@ -58,6 +68,7 @@ async def get(path,params=None):
                     return json.loads(body)
         except httpx.TransportError:
             if attempt:raise MarginError("TransportError") from None
+            await asyncio.sleep(1)
         except (ValueError,UnicodeDecodeError):raise MarginError("InvalidJSON") from None
     raise MarginError("ProviderUnavailable")
 
@@ -131,8 +142,11 @@ async def collect(frame,mode="recent"):
             if old:end=native.parse(old[0]["datetime"])-timedelta(milliseconds=1)
         elif mode=="repair":
             old=await asyncio.to_thread(rows,frame,600)
-            gaps=native.gap_candidates(old,frame,now()) if frame in LEARNING else []
-            if not gaps:return {"state":"no_short_gap","count":0}
+            from app.services import broker_session_calendar as calendar
+            try:intervals=calendar.windows(symbol(),now(),"marginpad")
+            except native.FeedError as exc:raise MarginError(str(exc)) from None
+            gaps=(calendar.repair_gaps(old,FRAMES[frame]*60,now(),intervals) if intervals is not None else native.gap_candidates(old,frame,now())) if frame in LEARNING else []
+            if not gaps:return {"state":"no_short_gap","count":0,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic"}
             a,b=gaps[0];end=b
         if end:params["end"]=int(end.timestamp()*1000)
         bars=normalize(await get("/api/bot/v1/klines",params),frame,now(),end)
@@ -149,7 +163,7 @@ async def collect(frame,mode="recent"):
                 cutoff=native.parse(latest[-1]["datetime"])-timedelta(minutes=96*FRAMES[frame])
                 bars=[r for r in bars if native.parse(r["bar_start"])>=cutoff]
         await asyncio.to_thread(store,frame,bars)
-        return {"state":"stored" if bars else "unresolved","count":len(bars),"mode":mode,"frame":frame,"calendar_verified":False}
+        return {"state":"stored" if bars else "unresolved","count":len(bars),"mode":mode,"frame":frame,"calendar_verified":False,"calendar_mode":"operator_reviewed" if mode=="repair" and intervals is not None else "heuristic" if mode=="repair" else "not_used"}
 
 async def quote():
     if not enabled():return {"state":"disabled","price":None}
@@ -165,11 +179,13 @@ async def quote():
 
 def status():
     if not enabled():return {"state":"disabled_or_mapping_required","symbol":symbol() or None,"counts":{}}
-    coverage={}
+    from app.services import broker_session_calendar as calendar,provider_continuity as continuity
+    coverage={};reference=None
     for f in LEARNING:
         b=rows(f,2400 if f=="M15" else 600)
+        if f=="M15":reference=continuity.historical_reference(b,900,now())
         coverage[f]={"loaded":len(b),"latest":b[-1]["datetime"] if b else None,"age_seconds":max(0,(now()-native.parse(b[-1]["datetime"])-timedelta(minutes=FRAMES[f])).total_seconds()) if b else None}
-    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
+    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"session_calendar":calendar.status(symbol(),now(),"marginpad"),"continuity":continuity.report("marginpad",symbol(),reference),"retry_after_seconds":retry_remaining(),"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
 
 def missing_learning_frames():
     thresholds={"M15":1200,"H1":24,"H4":12}
@@ -182,6 +198,7 @@ async def connection_check():
         "api_key_configured":bool(s.marginpad_api_key),"history_enabled":s.marginpad_history_enabled,
         "derivatives_enabled":s.marginpad_derivatives_enabled,
         "requests_per_minute":max(1,min(30,s.marginpad_requests_per_minute)),
+        "retry_after_seconds":retry_remaining(),"rate_diagnostic":COOLDOWN["diagnostic"] if retry_remaining() else None,
         "tickerall_nasdaq_enabled":s.tickerall_nasdaq_research_enabled,
         "legacy_qqq_alerts_enabled":s.nasdaq_validated_alerts_enabled,
         "catalogue":"not_configured","quote":{"state":"disabled","price":None}}

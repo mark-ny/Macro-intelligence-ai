@@ -73,7 +73,7 @@ async def loop(provider):
         except Exception as exc:
             reason=str(exc) if isinstance(exc,(gold.FeedError,nq.MarginError)) else type(exc).__name__
             STATUS[provider]={"state":"unavailable","diagnostic":reason,"checked_at":gold.now().isoformat()}
-            cool_until=time.monotonic()+120
+            cool_until=time.monotonic()+(gold.retry_delay(120) if provider=="gold" else max(120,nq.retry_remaining()))
         await asyncio.sleep(5)
 def start():
     if not TASKS:TASKS.extend(asyncio.create_task(loop(p)) for p in DEMAND)
