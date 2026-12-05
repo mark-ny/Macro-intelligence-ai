@@ -52,8 +52,8 @@ function LoginForm() {
 
   if (currentEmail) {
     return (
-      <div className="mx-auto max-w-sm">
-        <h1 className="font-display text-2xl font-medium text-ink">Log in</h1>
+      <div className="auth-card">
+        <p className="terminal-kicker mb-2">Account access</p><h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Welcome back</h1>
         <p className="mt-3 text-sm text-muted">
           You&apos;re logged in as <span className="text-ink">{currentEmail}</span>.
         </p>
@@ -76,7 +76,7 @@ function LoginForm() {
   }
 
   return (
-    <div className="mx-auto max-w-sm">
+    <div className="auth-card">
       <h1 className="font-display text-2xl font-medium text-ink">Log in</h1>
       {resetSuccess && <p role="status" className="mt-3 text-sm text-positive">Password updated. Log in with your new password.</p>}
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -93,7 +93,7 @@ function LoginForm() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded bg-gold py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="w-full min-h-11 rounded-lg bg-gold py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {loading ? "Logging in…" : "Log in"}
         </button>

@@ -17,15 +17,15 @@
    whole app theme-aware — no other component needed to change for this. */
 :root,
 [data-theme="dark"] {
-  --color-bg: 8 13 22;
-  --color-panel: 15 23 36;
-  --color-border: 34 48 66;
-  --color-ink: 226 234 245;
-  --color-muted: 148 163 184;
-  --color-gold: 56 189 248;
-  --color-steel: 96 165 250;
-  --color-positive: 45 212 160;
-  --color-negative: 251 113 133;
+  --color-bg: 12 15 20;
+  --color-panel: 19 23 31;
+  --color-border: 43 50 63;
+  --color-ink: 230 235 243;
+  --color-muted: 158 170 187;
+  --color-gold: 103 183 255;
+  --color-steel: 102 150 216;
+  --color-positive: 44 201 155;
+  --color-negative: 255 125 137;
 }
 
 [data-theme="light"] {
@@ -60,3 +60,43 @@ body {
 main section.rounded.border { border-radius: .65rem; }
 button:focus-visible,a:focus-visible,select:focus-visible { outline: 2px solid rgb(var(--color-gold)); outline-offset: 2px; }
 * { scrollbar-color: rgb(var(--color-border)) rgb(var(--color-bg)); scrollbar-width: thin; }
+
+/* Institutional interface: typography, surface rhythm and accessible controls.
+   Scope component refinements to workspace content; chart canvas stays native. */
+html { color-scheme: dark; }
+html[data-theme="light"] { color-scheme: light; }
+body { font-feature-settings: "cv02","cv03","cv04"; }
+.workspace-sidebar { transition: width 180ms ease, transform 180ms ease; }
+.workspace-content { min-width: 0; }
+.workspace-content h1 { font-weight: 650; letter-spacing: -.035em; line-height: 1.2; }
+.workspace-content h2 { font-weight: 600; letter-spacing: -.018em; line-height: 1.4; }
+.workspace-content :is(section,article).bg-panel { border-radius: .8rem; box-shadow: 0 2px 6px rgb(0 0 0 / .06); }
+.workspace-content table { font-variant-numeric: tabular-nums; }
+.workspace-content th { font-weight: 550; color: rgb(var(--color-muted)); }
+.workspace-content :is(input,select,textarea):not([type="range"]):not([type="color"]):not([type="checkbox"]) { border-radius: .45rem; }
+.workspace-content :is(button,a,input,select,textarea):focus-visible { outline: 2px solid rgb(var(--color-gold)); outline-offset: 2px; }
+.workspace-content button:not(:disabled), .workspace-content a { transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease; }
+.workspace-content button:disabled { cursor: not-allowed; }
+.workspace-content button:not(:disabled).border:hover { border-color: rgb(var(--color-gold) / .5); }
+.workspace-content .font-mono { font-variant-numeric: tabular-nums; }
+.command-dialog::backdrop { backdrop-filter: blur(3px); }
+.command-dialog { color-scheme: inherit; }
+.terminal-panel { min-width: 0; border: 1px solid rgb(var(--color-border)); border-radius: .8rem; background: rgb(var(--color-panel)); overflow: hidden; }
+.terminal-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding: .85rem 1rem; border-bottom: 1px solid rgb(var(--color-border)); }
+.terminal-kicker { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; font-weight: 600; color: rgb(var(--color-muted)); }
+.auth-card { width: 100%; max-width: 440px; border: 1px solid rgb(var(--color-border)); background: rgb(var(--color-panel)); border-radius: 1rem; padding: clamp(1.25rem, 4vw, 2rem); }
+@media (min-width: 1024px) {
+ .workspace-sidebar[data-collapsed="true"] .nav-copy { display: none !important; }
+ .workspace-sidebar[data-collapsed="true"] .nav-item { justify-content: center; padding-inline: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+ .workspace-sidebar, .workspace-content button, .workspace-content a { transition: none; }
+}
+
+.chart-tool-button { min-width: 0; padding-inline: .15rem; font-size: 12px; }
+.chart-tools > button { min-width: 0; padding-inline: .15rem; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1023px) {
+ .workspace-sidebar[data-open="false"] { visibility: hidden; }
+ .workspace-sidebar[data-open="true"] { visibility: visible; }
+}
+@media (max-width: 420px) { .chart-tools { grid-template-columns: repeat(6,minmax(0,1fr)); } }

@@ -24,7 +24,7 @@ export default function ForgotPasswordPage(){
       setError("Password recovery is temporarily unavailable. Please try again.");
     }finally{setBusy(false)}
   }
-  return <section className="mx-auto max-w-md rounded border border-border bg-panel p-6">
+  return <section className="auth-card">
     <h1 className="font-display text-2xl font-medium text-ink">Forgot your password?</h1>
     <p className="mt-3 text-sm text-muted">Enter the email address associated with your Macro Intelligence AI account.</p>
     {sent?<div role="status" className="mt-5 rounded border border-border p-4 text-sm text-muted">
@@ -32,7 +32,7 @@ export default function ForgotPasswordPage(){
     </div>:<form onSubmit={requestReset} className="mt-6 space-y-4">
       <FormField label="Email" type="email" value={email} onChange={setEmail} autoComplete="email"/>
       {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
-      <button type="submit" disabled={busy} className="w-full rounded bg-gold py-2 text-sm font-medium text-bg disabled:opacity-50">{busy?"Requesting…":"Send password reset link"}</button>
+      <button type="submit" disabled={busy} className="w-full min-h-11 rounded-lg bg-gold py-2.5 text-sm font-medium text-bg disabled:opacity-50">{busy?"Requesting…":"Send password reset link"}</button>
     </form>}
     <Link href="/login" className="mt-5 inline-block text-sm text-gold hover:underline">Back to login</Link>
   </section>
