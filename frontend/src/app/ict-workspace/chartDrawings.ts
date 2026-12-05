@@ -1,0 +1,49 @@
+import type {IPrimitivePaneRenderer} from "lightweight-charts";
+export type Point={date:string;price:number};
+export const toolList=[["cursor","＋","Crosshair / pan"],["select","↖","Select drawing"],["trend","↗","Trend line"],["level","—","Horizontal line"],["ray","⇢","Horizontal ray"],["trendray","↗…","Trend ray"],["extended","↔","Extended line"],["vertical","│","Vertical line"],["cross","┼","Cross line"],["channel","∥","Parallel channel"],["fib","Fib","Fibonacci retracement"],["fibext","Fib+","Trend-based Fibonacci extension"],["fibtime","FT","Fibonacci time zones"],["box","▭","Rectangle"],["ellipse","◯","Ellipse"],["triangle","△","Triangle"],["arrow","➜","Arrow"],["pitchfork","Ψ","Pitchfork"],["text","T","Text annotation"],["measure","↔","Price and date range"],["position","R:R","Long / short position planner"]] as const;
+export type Tool=typeof toolList[number][0];
+export type Drawing={kind:Exclude<Tool,"cursor"|"select">;a:Point;b?:Point;c?:Point;color?:string;width?:number;dashed?:boolean;text?:string;locked?:boolean};
+export type Pixel={x:number;y:number};
+export const pointsNeeded=(tool:Tool)=>["cursor","select"].includes(tool)?0:["level","ray","vertical","cross","text"].includes(tool)?1:["channel","fibext","position","triangle","pitchfork"].includes(tool)?3:2;
+export function validPoint(p:unknown):p is Point{if(!p||typeof p!=="object")return false;const x=p as Point;return typeof x.date==="string"&&Number.isFinite(Date.parse(x.date))&&typeof x.price==="number"&&Number.isFinite(x.price)&&x.price>0}
+export function readDrawings(key:string):Drawing[]{try{const rows=JSON.parse(localStorage.getItem(key)??"[]");if(!Array.isArray(rows))return [];return rows.filter((d:Drawing)=>d&&toolList.some(t=>t[0]===d.kind)&&pointsNeeded(d.kind)>0&&validPoint(d.a)&&(pointsNeeded(d.kind)<2||validPoint(d.b))&&(pointsNeeded(d.kind)<3||validPoint(d.c))).slice(-200).map(d=>({...d,color:typeof d.color==="string"&&/^#[0-9a-f]{6}$/i.test(d.color)?d.color:"#60a5fa",width:Math.min(5,Math.max(1,Number(d.width)||1.5)),text:typeof d.text==="string"?d.text.slice(0,160):undefined}))}catch{return []}}
+export const anchors=(d:Drawing)=>[d.a,...(d.b?[d.b]:[]),...(d.c?[d.c]:[])];
+export const nearestAnchor=(drawings:Drawing[],p:Pixel,convert:(p:Point)=>Pixel|null)=>{let result:{index:number;anchor:number}|null=null,dist=14;drawings.forEach((d,i)=>anchors(d).forEach((a,j)=>{const px=convert(a);if(!px)return;const distance=Math.hypot(px.x-p.x,px.y-p.y);if(distance<=dist){dist=distance;result={index:i,anchor:j}}}));return result};
+const fmt=(n:number)=>n.toLocaleString("en-US",{maximumFractionDigits:4});
+type Overlay={drawings:Drawing[];selected:number|null;pending:Point[];hover:Point|null;hidden:boolean;convert:(p:Point)=>Pixel|null;priceY:(p:number)=>number|null};
+export function drawOverlay(target:Parameters<IPrimitivePaneRenderer["draw"]>[0],o:Overlay){
+ target.useMediaCoordinateSpace(({context:ctx,mediaSize})=>{
+ const w=mediaSize.width,h=mediaSize.height;
+ const line=(a:Pixel,b:Pixel)=>{ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()};
+ const label=(s:string,x:number,y:number)=>{ctx.fillText(s,x+4,y-4)};
+ const rect=(a:Pixel,b:Pixel,fill:string)=>{const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y),dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);ctx.fillStyle=fill;ctx.fillRect(x,y,dx,dy);ctx.strokeRect(x,y,dx,dy)};
+ const extend=(a:Pixel,b:Pixel,both:boolean)=>{const dx=b.x-a.x,dy=b.y-a.y;if(Math.abs(dx)<.001){line(both?{x:a.x,y:0}:a,{x:a.x,y:dy>=0?h:0});return}const edge=dx>=0?w:0,left=dx>=0?0:w;line(both?{x:left,y:a.y+(left-a.x)*dy/dx}:a,{x:edge,y:a.y+(edge-a.x)*dy/dx})};
+ ctx.save();ctx.font="11px system-ui";ctx.lineJoin="round";ctx.lineCap="round";
+ if(!o.hidden)o.drawings.forEach((d,i)=>{
+ const a=o.convert(d.a),b=d.b?o.convert(d.b):null,c=d.c?o.convert(d.c):null;
+ const py=o.priceY(d.a.price);const horizontal=d.kind==="level";if(!a&&!(horizontal&&py!==null))return;
+ const p=a??{x:0,y:py!},ink=d.color??"#60a5fa";ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=d.width??1.5;ctx.setLineDash(d.dashed?[6,4]:[]);
+ switch(d.kind){
+ case "level":case "ray":line({x:d.kind==="level"?0:p.x,y:p.y},{x:w,y:p.y});label(fmt(d.a.price),Math.max(0,d.kind==="level"?0:p.x),p.y);break;
+ case "vertical":line({x:p.x,y:0},{x:p.x,y:h});break;
+ case "cross":line({x:0,y:p.y},{x:w,y:p.y});line({x:p.x,y:0},{x:p.x,y:h});break;
+ case "text":label(d.text??"Note",p.x,p.y);break;
+ case "trend":if(b)line(p,b);break;
+ case "trendray":case "extended":if(b)extend(p,b,d.kind==="extended");break;
+ case "arrow":if(b){line(p,b);const t=Math.atan2(b.y-p.y,b.x-p.x);for(const v of [-.5,.5])line(b,{x:b.x-12*Math.cos(t+v),y:b.y-12*Math.sin(t+v)})}break;
+ case "box":if(b)rect(p,b,ink+"22");break;
+ case "ellipse":if(b){ctx.beginPath();ctx.ellipse((p.x+b.x)/2,(p.y+b.y)/2,Math.max(.5,Math.abs(p.x-b.x)/2),Math.max(.5,Math.abs(p.y-b.y)/2),0,0,Math.PI*2);ctx.fillStyle=ink+"22";ctx.fill();ctx.stroke()}break;
+ case "triangle":if(b&&c){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(b.x,b.y);ctx.lineTo(c.x,c.y);ctx.closePath();ctx.fillStyle=ink+"22";ctx.fill();ctx.stroke()}break;
+ case "channel":if(b&&c){const dx=b.x-p.x,dy=b.y-p.y;if(Math.abs(dx)>.001){const shift=c.y-(p.y+(c.x-p.x)*dy/dx),a2={x:p.x,y:p.y+shift},b2={x:b.x,y:b.y+shift};ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(b.x,b.y);ctx.lineTo(b2.x,b2.y);ctx.lineTo(a2.x,a2.y);ctx.closePath();ctx.fillStyle=ink+"18";ctx.fill();line(p,b);line(a2,b2)}}break;
+ case "pitchfork":if(b&&c){const mid={x:(b.x+c.x)/2,y:(b.y+c.y)/2},dx=mid.x-p.x,dy=mid.y-p.y;line(p,mid);extend(p,mid,false);extend(b,{x:b.x+dx,y:b.y+dy},false);extend(c,{x:c.x+dx,y:c.y+dy},false)}break;
+ case "fib":case "fibext":if(b&&d.b&&(d.kind==="fib"||d.c)){const levels=d.kind==="fib"?[0,.236,.382,.5,.618,.705,.786,1]:[0,.618,1,1.272,1.618,2,2.618];const origin=d.kind==="fib"?d.a.price:d.c!.price;for(const f of levels){const price=origin+(d.b.price-d.a.price)*f,y=o.priceY(price);if(y!==null){line({x:Math.min(p.x,b.x),y},{x:w,y});label(f+" · "+fmt(price),Math.min(p.x,b.x),y)}}}break;
+ case "fibtime":if(b){for(const f of [0,1,2,3,5,8,13,21]){const x=p.x+(b.x-p.x)*f;line({x,y:0},{x,y:h});label(String(f),x,16)}}break;
+ case "measure":if(b&&d.b){rect(p,b,ink+"22");ctx.fillStyle=ink;label(fmt(d.b.price-d.a.price)+" · "+((d.b.price/d.a.price-1)*100).toFixed(2)+"% · "+(Math.abs(Date.parse(d.b.date)-Date.parse(d.a.date))/3600000).toFixed(1)+"h",Math.min(p.x,b.x),Math.min(p.y,b.y))}break;
+ case "position":if(b&&c&&d.b&&d.c){const right=Math.max(p.x+60,b.x,c.x),left=Math.min(p.x,b.x,c.x);ctx.strokeStyle="#ef5350";rect({x:left,y:p.y},{x:right,y:b.y},"#ef535030");ctx.strokeStyle="#26a69a";rect({x:left,y:p.y},{x:right,y:c.y},"#26a69a30");ctx.fillStyle="#b2b5be";label("R:R "+(Math.abs(d.c.price-d.a.price)/Math.abs(d.b.price-d.a.price)).toFixed(2)+" · "+fmt(d.a.price),left,p.y);ctx.fillStyle="#ef5350";label("SL "+fmt(d.b.price),left,b.y);ctx.fillStyle="#26a69a";label("TP "+fmt(d.c.price),left,c.y)}break;
+ }
+ ctx.setLineDash([]);if(i===o.selected){ctx.fillStyle=ink;for(const z of [a,b,c])if(z){ctx.beginPath();ctx.arc(z.x,z.y,4,0,Math.PI*2);ctx.fill()}}
+ });
+ ctx.strokeStyle="#d1d5db";ctx.fillStyle="#d1d5db";ctx.setLineDash([4,4]);const preview=o.pending.map(o.convert).filter((x):x is Pixel=>x!==null);const hover=o.hover?o.convert(o.hover):null;for(let i=1;i<preview.length;i++)line(preview[i-1],preview[i]);if(preview.length&&hover)line(preview[preview.length-1],hover);for(const p of preview){ctx.beginPath();ctx.arc(p.x,p.y,4,0,Math.PI*2);ctx.fill()}
+ ctx.restore();
+ });
+}
