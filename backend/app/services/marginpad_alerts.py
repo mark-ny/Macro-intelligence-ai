@@ -23,6 +23,7 @@ async def notify(version,signal,evidence):
     enabled,token,chat=configuration()
     if not (get_settings().marginpad_validated_alerts_enabled and enabled and valid_config(token,chat)):return {"state":"disabled"}
     if evidence.get("policy")!=version or evidence.get("eligible") is not True or (evidence.get("monitor") or {}).get("alert_allowed") is not True:return {"state":"evidence_gate"}
+    if not evidence.get("regimes",{}).get(signal.get("entry_regime"),{}).get("eligible"):return {"state":"regime_evidence_gate"}
     if not (await check(mp.now()))["allowed"]:return {"state":"calendar_gate"}
     from app.services import broker_session_calendar as calendar
     if calendar.status(mp.symbol(),mp.now(),"marginpad")["state"] in ("reviewed_closed","review_required"):return {"state":"session_calendar_gate"}
