@@ -14,10 +14,20 @@ WINDOW={"M1":1,"M5":3,"M15":7,"M30":14,"H1":30,"H4":90,"D1":180,"W1":365,"MN1":3
 ORDER=("M15","M5","H1","H4","D1","M1","M30","W1","MN1")
 LOCK=asyncio.Lock()
 RECONNECT_LOCK=asyncio.Lock()
-RECOVERY={"state":"idle","next_attempt":0.,"failures":0}
+RECOVERY={"state":"idle","next_attempt":0.,"failures":0,"last_error":None,"last_attempt_at":None,"last_connected_at":None}
+ROSTER_LOCK=asyncio.Lock()
+ROSTER_CACHE={"account":None,"checked":-1e9}
+ROSTER_TTL=15
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":max(0,int(RECOVERY["next_attempt"]-time.monotonic()))}
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"]}
+def retry_remaining():
+    from math import ceil
+    return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
+def retry_delay(default):
+    return max(default,min(120,retry_remaining()))
+def connected():
+    RECOVERY.update(state="connected",failures=0,next_attempt=0.,last_error=None,last_connected_at=iso(now()))
 class FeedError(Exception):pass
 def now():return datetime.now(timezone.utc)
 def iso(t):return t.isoformat()
@@ -60,44 +70,83 @@ async def roster_account():
     if not a or a.get("isDemo") is not True or a.get("broker")!="mt5":raise FeedError("VerifiedMT5DemoRequired")
     return a
 
+async def cached_cold_roster():
+    # Only coalesce cold-account probes during an active cooldown. Hot account
+    # reads and every actual reconnect still require fresh identity checks.
+    async with ROSTER_LOCK:
+        t=time.monotonic();old=ROSTER_CACHE.get("account")
+        if retry_remaining() and old and old.get("id")==get_settings().tickerall_account_id and t-ROSTER_CACHE["checked"]<ROSTER_TTL:return old
+        a=await roster_account()
+        ROSTER_CACHE.update(account=a,checked=time.monotonic())
+        return a
+
+def reconnect_error(resp):
+    code=None
+    try:
+        if len(getattr(resp,"content",b""))<=8192:code=resp.json().get("error")
+    except (ValueError,TypeError,AttributeError):pass
+    if code=="BROKER_AUTH_FAILED":return "BrokerReconnectCredentialRejected"
+    if resp.status_code in (401,403):return "BrokerReconnectAccessRejected"
+    if resp.status_code==429:return "BrokerReconnectRateLimited"
+    if resp.status_code==404:return "BrokerReconnectEndpointUnavailable"
+    if code=="BROKER_UNREACHABLE":return "BrokerReconnectUnreachable"
+    return "BrokerReconnectHTTP"+str(resp.status_code)
+
+def retry_after(resp):
+    try:return max(60,min(3600,int(resp.headers.get("Retry-After","60"))))
+    except (ValueError,TypeError,AttributeError):return 60
+
 async def recover():
     s=get_settings()
     if not getattr(s,"tickerall_auto_reconnect_enabled",False) or not getattr(s,"tickerall_demo_investor_password",""):
         RECOVERY["state"]="credential_or_opt_in_required";raise FeedError("BrokerSessionCold")
     async with RECONNECT_LOCK:
-        a=await roster_account()
+        a=await cached_cold_roster()
         if a.get("hot") is True:
-            RECOVERY.update(state="connected",failures=0,next_attempt=0.)
+            connected()
             return a
-        if time.monotonic()<RECOVERY["next_attempt"]:raise FeedError("BrokerReconnectCooldown")
-        # A POST can have succeeded even if its response was lost. No
-        # immediate retry; the next attempt first rereads the verified roster.
-        RECOVERY.update(state="reconnecting",next_attempt=time.monotonic()+300)
+        if retry_remaining():
+            # Keep the actual failure visible; cooldown is a safety mechanism.
+            raise FeedError("BrokerReconnectCooldown")
+        # Fresh exact-account verification immediately before the mutation.
+        # cached_cold_roster never returns cached data outside active cooldown.
+        RECOVERY.update(state="reconnecting",next_attempt=time.monotonic()+300,last_attempt_at=iso(now()),last_error=None)
+        rate_wait=0
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=8),follow_redirects=False) as client:
                 resp=await client.post(BASE+path("reconnect"),headers={"Authorization":"Bearer "+s.tickerall_api_key},json={"password":s.tickerall_demo_investor_password})
-            if resp.status_code in (401,403):
-                RECOVERY.update(state="credential_rejected",next_attempt=time.monotonic()+3600)
-                raise FeedError("BrokerReconnectCredentialRejected")
-            if resp.status_code not in (200,202):raise FeedError("BrokerReconnectHTTP"+str(resp.status_code))
-            for _ in range(3):
+            if resp.status_code not in (200,202):
+                error=reconnect_error(resp)
+                if resp.status_code==429:rate_wait=retry_after(resp)
+                if error in ("BrokerReconnectCredentialRejected","BrokerReconnectAccessRejected","BrokerReconnectEndpointUnavailable"):
+                    RECOVERY.update(state="operator_action_required",next_attempt=time.monotonic()+3600)
+                raise FeedError(error)
+            # Never replay a POST; confirm via read-only roster, not response.
+            for attempt in range(4):
                 a=await roster_account()
+                ROSTER_CACHE.update(account=a,checked=time.monotonic())
                 if a.get("hot") is True:
-                    RECOVERY.update(state="connected",failures=0,next_attempt=0.)
+                    connected()
                     return a
-                await asyncio.sleep(2)
+                if attempt<3:await asyncio.sleep(2**(attempt+1))
             raise FeedError("BrokerReconnectNotConfirmed")
-        except asyncio.CancelledError:raise
+        except asyncio.CancelledError:
+            RECOVERY.update(state="retry_wait",last_error="BrokerReconnectInterrupted")
+            raise
         except Exception as exc:
+            reason=str(exc) if isinstance(exc,FeedError) else "BrokerReconnectUnconfirmed"
             RECOVERY["failures"]+=1
-            if RECOVERY["state"]!="credential_rejected":
-                RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+min(3600,300*2**min(RECOVERY["failures"],4)))
-            raise FeedError(str(exc) if isinstance(exc,FeedError) else "BrokerReconnectUnconfirmed") from None
+            RECOVERY["last_error"]=reason
+            if RECOVERY["state"]!="operator_action_required":
+                RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+max(rate_wait,min(1800,120*2**min(RECOVERY["failures"]-1,4))))
+            raise FeedError(reason) from None
 
 async def account(require_hot=True):
-    a=await roster_account()
-    if require_hot and a.get("hot") is not True:a=await recover()
+    a=await cached_cold_roster()
+    if a.get("hot") is True:connected()
+    elif require_hot:a=await recover()
     return {"demo":True,"broker":"mt5","hot":a.get("hot") is True}
+
 async def discover():
     a=await account();data=await get(path("symbols"));names=data.get("symbols")
     if not isinstance(names,list) or not names or not all(isinstance(x,str) and 0<len(x)<=80 and x.isprintable() for x in names):raise FeedError("InvalidSymbolCatalog")
@@ -299,4 +348,4 @@ async def scheduled():
         errors={**result.get("asset_errors",{})}
         for extra in bootstrap:errors.update(extra.get("asset_errors",{}))
         return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"asset_errors":errors}
-    except FeedError as exc:return {"state":"blocked","asset_errors":{"tickerall":str(exc)}}
+    except FeedError as exc:return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
