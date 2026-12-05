@@ -410,3 +410,33 @@ async def scheduled():
     except FeedError as exc:
         if str(exc)=="BrokerMarketClosed":return {"state":"reviewed_closed","recovery":recovery_status(),"asset_errors":{}}
         return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
+
+
+# One bounded startup recovery task, only when no existing live collector
+# already performs the same operation. No artificial keep-alive requests.
+STARTUP_TASK=None
+async def startup_recovery():
+    try:
+        await asyncio.wait_for(account(),timeout=60)
+    except asyncio.CancelledError:raise
+    except (FeedError,TimeoutError):
+        # Existing diagnostics and scheduled refresh report the next attempt.
+        pass
+
+def start_recovery():
+    global STARTUP_TASK
+    s=get_settings()
+    if (configured() and getattr(s,"tickerall_auto_reconnect_enabled",False)
+        and getattr(s,"tickerall_demo_investor_password","")
+        and getattr(s,"tickerall_history_enabled",False)
+        and not getattr(s,"tickerall_stream_enabled",False)
+        and not getattr(s,"tickerall_live_research_enabled",False)
+        and (STARTUP_TASK is None or STARTUP_TASK.done())):
+        STARTUP_TASK=asyncio.create_task(startup_recovery())
+
+async def stop_recovery():
+    global STARTUP_TASK
+    if STARTUP_TASK is not None:
+        STARTUP_TASK.cancel()
+        await asyncio.gather(STARTUP_TASK,return_exceptions=True)
+        STARTUP_TASK=None
