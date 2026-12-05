@@ -81,3 +81,22 @@ def test_gold_evidence_freshness_fails_closed():
     assert not v.evidence(s,T+timedelta(days=15))["alert_eligible"]
     assert not v.evidence(s,T-timedelta(seconds=1))["alert_eligible"]
     assert v.evidence(s,T+timedelta(days=15))["drift_state"]=="stale_evidence"
+
+
+def test_gold_selection_rejects_tampered_weights(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    from app.services import gold_signal_validation as v
+    from app.services.continuous_learning_service import digest
+    from app.services.intraday_learning_service import SHAPE
+    weights=np.ones(SHAPE).tolist()
+    row={"id":"fixture","artifact":{"q":weights},"forward":{"status":"review_required"},
+         "historical":{"learning_audit":{"incumbent_weight_hash":digest(weights)}}}
+    class Query:
+        def eq(self,*args):return self
+        def limit(self,*args):return self
+        def execute(self):return SimpleNamespace(data=[row])
+    monkeypatch.setattr(v.learning,"cohorts",lambda *args:Query())
+    assert v.selected_policy({})[0]=="fixture:incumbent"
+    row["artifact"]["q"]=np.zeros(SHAPE).tolist()
+    assert v.selected_policy({}) is None
