@@ -18,14 +18,18 @@ RECOVERY={"state":"idle","next_attempt":0.,"failures":0,"last_error":None,"last_
 ROSTER_LOCK=asyncio.Lock()
 ROSTER_CACHE={"account":None,"checked":-1e9}
 ROSTER_TTL=15
+GET_COOLDOWN={"until":0.}
+def read_retry_remaining():
+    from math import ceil
+    return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"]}
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
 def retry_delay(default):
-    return max(default,min(120,retry_remaining()))
+    return max(default,min(120,max(retry_remaining(),read_retry_remaining())))
 def connected():
     RECOVERY.update(state="connected",failures=0,next_attempt=0.,last_error=None,last_connected_at=iso(now()))
 class FeedError(Exception):pass
@@ -47,6 +51,7 @@ def dataset():return sha256(("tickerall:mt5:"+get_settings().tickerall_account_i
 def path(suffix):return "/v1/accounts/"+get_settings().tickerall_account_id+"/"+suffix
 async def get(path,params=None):
     if not configured():raise FeedError("ConfigurationRequired")
+    if read_retry_remaining():raise FeedError("ProviderRateCooldown")
     try:
         # One bounded retry on transient transport/5xx, never quota/auth errors.
         # Fresh connection on retry; no alternative instrument substitution.
@@ -54,6 +59,11 @@ async def get(path,params=None):
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=8),follow_redirects=False) as client:
                     r=await client.get(BASE+path,params=params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
+                if r.status_code==429:
+                    GET_COOLDOWN["until"]=max(GET_COOLDOWN["until"],time.monotonic()+retry_after(r))
+                    raise FeedError("HTTPStatus429")
+                if r.status_code==409:
+                    ROSTER_CACHE.update(account=None,checked=-1e9)
                 if r.status_code>=500 and attempt==0:
                     await asyncio.sleep(1);continue
                 if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))
@@ -99,7 +109,7 @@ def retry_after(resp):
 async def recover():
     s=get_settings()
     if not getattr(s,"tickerall_auto_reconnect_enabled",False) or not getattr(s,"tickerall_demo_investor_password",""):
-        RECOVERY["state"]="credential_or_opt_in_required";raise FeedError("BrokerSessionCold")
+        RECOVERY.update(state="credential_or_opt_in_required",last_error="BrokerSessionCold");raise FeedError("BrokerSessionCold")
     async with RECONNECT_LOCK:
         a=await cached_cold_roster()
         if a.get("hot") is True:
@@ -346,5 +356,5 @@ async def scheduled():
                 if extra.get("asset_errors"):break
         errors={**result.get("asset_errors",{})}
         for extra in bootstrap:errors.update(extra.get("asset_errors",{}))
-        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"asset_errors":errors}
+        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"recovery":recovery_status(),"asset_errors":errors}
     except FeedError as exc:return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
