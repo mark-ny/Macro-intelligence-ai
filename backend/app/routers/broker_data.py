@@ -61,6 +61,21 @@ async def refresh():
     return await feed.scheduled()
 
 from pydantic import BaseModel,Field
+
+class CalendarReview(BaseModel):
+    provider:Literal["tickerall","marginpad"]
+    symbol:str=Field(min_length=1,max_length=80)
+    document:str=Field(min_length=2,max_length=128000)
+
+@router.post("/admin/calendar-review",dependencies=[Depends(verify_admin)])
+async def calendar_review(payload:CalendarReview):
+    from app.services import broker_session_calendar as calendar,marginpad_service as mp
+    allowed=feed.symbols() if payload.provider=="tickerall" else [mp.symbol()]
+    if payload.symbol not in allowed:raise HTTPException(422,"Exact configured instrument required")
+    result=calendar.status(payload.symbol,feed.now(),payload.provider,payload.document)
+    if result["mode"]!="operator_reviewed" or not result.get("reviewed_from"):raise HTTPException(422,"Valid explicit review coverage required")
+    return {"state":"validated_format_only","calendar":result,"saved":False,"independently_verified":False}
+
 from app.services import gold_broker_learning as learning,gold_broker_radar as radar,gold_broker_paper as paper,gold_broker_runtime as runtime,gold_broker_account as broker_account
 
 @router.get("/admin/learning",dependencies=[Depends(verify_admin)])
