@@ -6,10 +6,10 @@ interface NavContextValue {
 }
 const NavContext=createContext<NavContextValue|null>(null);
 export function NavProvider({children}:{children:ReactNode}){
- const [open,setOpen]=useState(false),[collapsed,setCollapsed]=useState(false);
- useEffect(()=>{const id=window.setTimeout(()=>{try{setCollapsed(localStorage.getItem("macro-sidebar-collapsed")==="1")}catch{/* storage unavailable */}},0);return()=>window.clearTimeout(id)},[]);
- function toggleCollapsed(){setCollapsed(v=>{const next=!v;return next});}
- useEffect(()=>{try{localStorage.setItem("macro-sidebar-collapsed",collapsed?"1":"0")}catch{/* storage unavailable */}},[collapsed]);
+ const [open,setOpen]=useState(false),[collapsed,setCollapsed]=useState(false),[loaded,setLoaded]=useState(false);
+ useEffect(()=>{const id=window.setTimeout(()=>{try{setCollapsed(localStorage.getItem("macro-sidebar-collapsed")==="1")}catch{/* storage unavailable */}setLoaded(true)},0);return()=>window.clearTimeout(id)},[]);
+ function toggleCollapsed(){setCollapsed(v=>!v)}
+ useEffect(()=>{if(!loaded)return;try{localStorage.setItem("macro-sidebar-collapsed",collapsed?"1":"0")}catch{/* storage unavailable */}},[collapsed,loaded]);
  return <NavContext.Provider value={{open,setOpen,toggle:()=>setOpen(v=>!v),collapsed,toggleCollapsed}}>{children}</NavContext.Provider>;
 }
 export function useNav(){const ctx=useContext(NavContext);if(!ctx)throw Error("useNav must be used within NavProvider");return ctx}
