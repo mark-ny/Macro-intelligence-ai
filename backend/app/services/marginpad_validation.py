@@ -65,6 +65,8 @@ def report():
     return {**metrics,"monitor":monitor,"calibration":calibrated,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
 
 def candidate(frames,artifact,now):
+    from app.services import broker_session_calendar as calendar
+    if calendar.status(mp.symbol(),now,"marginpad")["state"] in ("reviewed_closed","review_required"):return None
     bars=frames["M15"]
     if not bars:return None
     last=parse(bars[-1]["datetime"])+timedelta(minutes=15)
