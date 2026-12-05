@@ -92,3 +92,11 @@ body { font-feature-settings: "cv02","cv03","cv04"; }
 @media (prefers-reduced-motion: reduce) {
  .workspace-sidebar, .workspace-content button, .workspace-content a { transition: none; }
 }
+
+.chart-tool-button { min-width: 0; padding-inline: .15rem; font-size: 12px; }
+.chart-tools > button { min-width: 0; padding-inline: .15rem; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1023px) {
+ .workspace-sidebar[data-open="false"] { visibility: hidden; }
+ .workspace-sidebar[data-open="true"] { visibility: visible; }
+}
+@media (max-width: 420px) { .chart-tools { grid-template-columns: repeat(6,minmax(0,1fr)); } }
