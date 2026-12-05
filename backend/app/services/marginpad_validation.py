@@ -61,9 +61,11 @@ def report():
     now=mp.now();valid_rows=[r for r in rows if parse(r["frozen_at"])<=now]
     metrics=evidence(valid_rows,now);monitor=deterioration(valid_rows,now)
     calibrated=calibration.evaluate(valid_rows,now);monitor["calibration_state"]=calibrated["state"]
+    from app.services import signal_context_evidence as context
+    regimes=context.report(context.nasdaq_buckets(valid_rows,now),now)
     metrics["eligible"]=bool(metrics["eligible"] and monitor["alert_allowed"])
     if not monitor["alert_allowed"]:metrics["state"]="suspended_or_collecting"
-    return {**metrics,"monitor":monitor,"calibration":calibrated,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
+    return {**metrics,"regimes":regimes,"monitor":monitor,"calibration":calibrated,"policy":version,"pending":sum(r["forward"] is None for r in rows),"outbound":bool(get_settings().marginpad_validated_alerts_enabled and metrics["eligible"]),"recent":[{"frozen_at":r["frozen_at"],"signal":r["artifact"]["signal"],"outcome":r["forward"]} for r in recent]}
 
 def candidate(frames,artifact,now):
     from app.services import broker_session_calendar as calendar
@@ -83,7 +85,8 @@ def candidate(frames,artifact,now):
     if risk<=0 or vote*(target-event["target"])>0 or vote*(entry-stop)<=0 or vote*(target-entry)<=0:return None
     limit=(target+1.5*stop)/2.5
     if vote*(limit-entry)<0:return None
-    return {"direction":"long" if vote==1 else "short","entry":entry,"entry_limit":limit,"stop":stop,"targets":[{"price":target}],"expires_at":(last+timedelta(minutes=45)).isoformat(),"instrument":"MarginPad NAS100 index reference","model":rule["model"],"quote_at":last.isoformat()}
+    from app.services.regime_strategy import regime
+    return {"entry_regime":regime(d[2][-1],d[3][-1]),"direction":"long" if vote==1 else "short","entry":entry,"entry_limit":limit,"stop":stop,"targets":[{"price":target}],"expires_at":(last+timedelta(minutes=45)).isoformat(),"instrument":"MarginPad NAS100 index reference","model":rule["model"],"quote_at":last.isoformat()}
 
 async def refresh():
     if not mp.enabled():return {"state":"disabled","asset_errors":{}}

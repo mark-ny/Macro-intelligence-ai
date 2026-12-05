@@ -36,7 +36,9 @@ async def notify(candidate=None,event=None):
         from app.services import gold_signal_validation as validation
         row=await asyncio.to_thread(paper.load_state,False)
         stats=(row or {}).get("state",{}).get("validation")
-        if not row or row["paused"] or not stats or stats["policy_id"]!=candidate.get("policy_id") or not validation.evidence(stats,feed.now())["alert_eligible"]:return
+        if not row or row["paused"] or not stats or stats["policy_id"]!=candidate.get("policy_id"):return
+        evidence=validation.evidence(stats,feed.now())
+        if not evidence["alert_eligible"] or not evidence["regimes"].get(candidate.get("entry_regime"),{}).get("eligible"):return
         if feed.now()>=feed.parse(candidate["expires_at"]):return
         key="broker-gold:v1:"+scope+":"+paper.setup_key(candidate)+":"+fingerprint
         body=(f"MACRO INTELLIGENCE AI\nGold · MT5 research alert\n────────────────────\n\n{learning.symbol()} · {candidate['direction'].upper()} · {candidate['model']}\n"

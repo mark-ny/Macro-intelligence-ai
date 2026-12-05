@@ -249,3 +249,9 @@ async def reconnect():
     except feed.FeedError:
         # No raw upstream messages, passwords or account details.
         return {"state":"blocked","recovery":feed.recovery_status()}
+
+
+@router.get("/admin/learning-progress",dependencies=[Depends(verify_admin)])
+async def learning_progress(provider:Literal["tickerall","marginpad"]="tickerall"):
+    from app.services import native_learning_progress as service
+    return await asyncio.to_thread(service.report,provider)

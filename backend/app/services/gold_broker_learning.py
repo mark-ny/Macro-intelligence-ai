@@ -242,6 +242,8 @@ def fit(frames,feature_fn=None):
     artifact={"q":qfit(d,bars,len(bars)).tolist(),"context":{"M15":bars[-480:],"H1":frames["H1"][-160:],"H4":frames["H4"][-80:]},"rule":selected["rule"] if selected else None,
       "trained_through":bars[-1]["datetime"],"training_hash":digest(frames)}
     artifact["evolved_rule"]=evolution["selected"]
+    from app.services import regime_strategy
+    artifact["regime_strategy"],metrics["regime_strategy"]=regime_strategy.fit(bars,events,d,split)
     if selected:
         from app.services.native_adaptive_exits import VERSION as exit_version
         adaptive={**selected["rule"],"adaptive_exit":exit_version}
@@ -270,6 +272,9 @@ def forward(artifact,frozen,instrument=None):
     rule=artifact["rule"];r.update({"status":"review_required" if r["valid_steps"]>=100 and r["exposed_steps"]>=30 and r["gap_exposure_steps"]==0 and (r["candidate_mean_pct"] or 0)>max(0,r["baseline_mean_pct"] or 0) and r["candidate_drawdown_pct"]<=r["baseline_drawdown_pct"] else "no_demonstrated_edge",
       "rule_result":simulate(merged["M15"],event_map(merged["M15"],d[3]),rule,start,end) if rule else None,
       "start":bars[start]["datetime"],"end":bars[end-1]["datetime"],"evaluation_hash":digest(merged["M15"][start:end])})
+    if artifact.get("regime_strategy"):
+        from app.services import regime_strategy
+        r["regime_strategy"]=regime_strategy.forward(artifact["regime_strategy"],merged["M15"],event_map(merged["M15"],d[3]),d,rule,start,end)
     if artifact.get("adaptive_exit_rule"):
         adaptive=simulate(merged["M15"],event_map(merged["M15"],d[3]),artifact["adaptive_exit_rule"],start,end)
         base=r["rule_result"]
