@@ -13,14 +13,16 @@ Frame=Literal["M1","M5","M15","M30","H1","H4","D1","W1","MN1"]
 @router.get("/admin/status",dependencies=[Depends(verify_admin)])
 async def status():
     s=get_settings()
-    from app.services import broker_session_calendar as calendar,provider_continuity as continuity
+    from app.services import broker_session_calendar as calendar,provider_continuity as continuity,terminal_live_service as live
     symbols=feed.symbols()
-    references={}
+    references={};observed=stream.snapshot()["quotes"];sessions={}
+    for symbol in symbols:
+        sessions[symbol]=calendar.observed_status(calendar.status(symbol,feed.now()),observed.get(symbol,{}),"tickerall",feed.now())
     for symbol in symbols:
         try:references[symbol]=await asyncio.to_thread(continuity.gold,symbol)
         except Exception:references[symbol]=continuity.report("tickerall",symbol,None)
     return {"enabled":s.tickerall_enabled,"configured":feed.configured(),"history_enabled":s.tickerall_history_enabled,"stream_enabled":s.tickerall_stream_enabled,
-            "symbols":symbols,"recovery":feed.recovery_status(),"session_calendars":{symbol:calendar.status(symbol,feed.now()) for symbol in symbols},"continuity":references,"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
+            "symbols":symbols,"recovery":feed.recovery_status(),"session_calendars":{symbol:calendar.status(symbol,feed.now()) for symbol in symbols},"continuity":references,"session_evidence":sessions,"rest_references":{symbol:live.rest_snapshot(symbol) for symbol in symbols},"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
 
 @router.get("/admin/discover",dependencies=[Depends(verify_admin)])
 async def discover():
