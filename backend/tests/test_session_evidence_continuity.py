@@ -100,3 +100,11 @@ def test_gold_selection_rejects_tampered_weights(monkeypatch):
     assert v.selected_policy({})[0]=="fixture:incumbent"
     row["artifact"]["q"]=np.zeros(SHAPE).tolist()
     assert v.selected_policy({}) is None
+
+
+def test_independent_daily_reference_cannot_be_live_or_training_substitute():
+    data=[{"date":"2026-01-05","close":2200},{"date":"2026-01-04","close":2100},{"date":"2026-01-03","close":float("nan")}]
+    result=continuity.daily_spot_reference(data,T)
+    assert result["date"]=="2026-01-04" and result["close"]==2100
+    assert not result["live"] and not result["executable"] and not result["can_mix_training_datasets"]
+    assert continuity.daily_spot_reference(data,T+timedelta(days=20))["state"]=="stale_reference"
