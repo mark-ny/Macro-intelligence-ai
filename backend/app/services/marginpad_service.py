@@ -179,11 +179,13 @@ async def quote():
 
 def status():
     if not enabled():return {"state":"disabled_or_mapping_required","symbol":symbol() or None,"counts":{}}
-    coverage={}
+    from app.services import broker_session_calendar as calendar,provider_continuity as continuity
+    coverage={};reference=None
     for f in LEARNING:
         b=rows(f,2400 if f=="M15" else 600)
+        if f=="M15":reference=continuity.historical_reference(b,900,now())
         coverage[f]={"loaded":len(b),"latest":b[-1]["datetime"] if b else None,"age_seconds":max(0,(now()-native.parse(b[-1]["datetime"])-timedelta(minutes=FRAMES[f])).total_seconds()) if b else None}
-    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
+    return {"state":"stored_research","symbol":symbol(),"counts":coverage,"session_calendar":calendar.status(symbol(),now(),"marginpad"),"continuity":continuity.report("marginpad",symbol(),reference),"retry_after_seconds":retry_remaining(),"instrument":"MarginPad Nasdaq index reference, not CME NQ","provider":"marginpad","execution":False,"identity":"documented NAS100; exact response identity not independently verified"}
 
 def missing_learning_frames():
     thresholds={"M15":1200,"H1":24,"H4":12}
