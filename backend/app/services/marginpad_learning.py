@@ -81,6 +81,14 @@ async def refresh():
             if latest and (sum(parse(b["datetime"])>parse(latest["artifact"]["trained_through"]) for b in bars)<engine.RETRAIN or latest["observation_date"]==bars[-1]["datetime"][:10]):return {"state":"awaiting_new_bars","asset_errors":{}}
             artifact,historical=await asyncio.to_thread(engine.fit,frames,features)
             if historical["valid_feature_bars"]<200 or historical["valid_steps"]<50:return {"state":"insufficient_aligned_coverage","valid_features":historical["valid_feature_bars"],"holdout_valid_steps":historical["valid_steps"],"asset_errors":{}}
+            audit=historical["learning_audit"]
+            if latest:
+                previous=latest["artifact"]
+                audit["previous_training_hash"]=previous.get("training_hash")
+                audit["new_training_data"]=audit["training_hash"]!=previous.get("training_hash")
+                audit["incumbent_weights_changed"]=audit["incumbent_weight_hash"]!=digest(previous["q"])
+                prior_replay=previous.get("experience_replay")
+                audit["replay_weights_changed"]=audit["replay_weight_hash"]!=digest(prior_replay["q"]) if prior_replay else None
             from app.services import native_retention
             retained=await asyncio.to_thread(native_retention.fit,frames,features,latest)
             if retained:
