@@ -1,4 +1,4 @@
-"""Historical-only continuity during provider outages. Never route live execution or mix datasets."""
+"""Same-source display continuity. Never route execution or mix datasets."""
 from datetime import timedelta
 from math import isfinite
 from app.services import tickerall_service as native
@@ -23,3 +23,23 @@ def gold(symbol):
     rows=native.filt(get_supabase().table("broker_candles").select("bar_start,close"),symbol,"M15").order("bar_start",desc=True).limit(1).execute().data
     bars=[{"datetime":r["bar_start"],"close":r["close"]} for r in rows]
     return report("tickerall",symbol,historical_reference(bars,900,native.now()))
+
+def rest_reference(symbol,payload,received):
+    """TickerAll MT5 quote has NO provider tick timestamp. Receive time is not tick time."""
+    if not isinstance(payload,dict) or payload.get("symbol")!=symbol:raise native.FeedError("QuoteIdentityMismatch")
+    result={"symbol":symbol,"received_at":received.isoformat(),"tick_at":None,"fresh":False,"executable":False,"transport":"tickerall_rest","display_only":True}
+    if payload.get("bid") is None and payload.get("ask") is None:
+        return {**result,"state":"not_quoted","bid":None,"ask":None}
+    try:
+        bid=native.finite(payload["bid"]);ask=native.finite(payload["ask"])
+        if bid<=0 or ask<bid:raise ValueError()
+    except (KeyError,TypeError,ValueError,OverflowError,native.FeedError):raise native.FeedError("InvalidRESTQuote") from None
+    return {**result,"state":"untimestamped_reference","bid":bid,"ask":ask,"spread":ask-bid}
+
+async def gold_rest(symbol):
+    from urllib.parse import quote
+    if not native.configured() or symbol not in native.symbols():raise native.FeedError("SymbolNotConfigured")
+    # No session mutation from this backup path. Do not trigger extra reconnects.
+    if not (await native.account(require_hot=False))["hot"]:raise native.FeedError("BrokerSessionCold")
+    p=await native.get(native.path("symbols/"+quote(symbol,safe="")+"/quote"))
+    return rest_reference(symbol,p,native.now())
