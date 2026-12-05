@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     tickerall_stream_enabled: bool = False
     tickerall_live_research_enabled: bool = False
     tickerall_broker_alerts_enabled: bool = False
+    tickerall_auto_policy_rollback_enabled: bool = False
     fast_scan_enabled: bool = False
     fast_scan_5m_enabled: bool = False
 
