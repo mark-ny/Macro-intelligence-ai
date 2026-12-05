@@ -60,8 +60,10 @@ def observed_status(schedule,quote,provider,now):
     """Evidence about this instant only, never derive a future calendar from ticks."""
     state="unknown"
     if provider=="marginpad":
-        if quote.get("state")=="market_closed" and quote.get("diagnostic")=="MarketClosed":
-            state="provider_reported_closed"
+        if quote.get("state")=="market_closed" and quote.get("diagnostic")=="MarketClosed" and quote.get("checked_at"):
+            try:
+                if timedelta(0)<=now-feed.parse(quote["checked_at"])<=timedelta(seconds=180):state="provider_reported_closed"
+            except (TypeError,ValueError,feed.FeedError):pass
         elif quote.get("state")=="recent" and quote.get("as_of"):
             try:
                 if timedelta(0)<=now-feed.parse(quote["as_of"])<=timedelta(seconds=30):state="recent_provider_price"
