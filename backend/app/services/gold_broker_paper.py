@@ -149,7 +149,8 @@ def advance(state,paused,quote,candidate,now):
             for field in ("specialist_version","specialist_score","specialist_votes","specialist_context"):active[field]=candidate[field]
         if candidate.get("entry_regime"):active["entry_regime"]=candidate["entry_regime"]
         if candidate.get("feedback_evidence"):active["feedback_evidence"]=candidate["feedback_evidence"]
-        active["accuracy_gate"]=validation.evidence(s["validation"],now)["alert_eligible"]
+        evidence=validation.evidence(s["validation"],now)
+        active["accuracy_gate"]=bool(evidence["alert_eligible"] and evidence["regimes"].get(candidate.get("entry_regime"),{}).get("eligible"))
     s["active"]=active;s["last_setup"]=sid
     return s,paused,(sid+":opened","opened",active)
 def tick(quote,candidate):
