@@ -22,7 +22,7 @@ export default function LearningProgress({provider}:{provider:"tickerall"|"margi
   }catch(e){if(!signal?.aborted)setError(e instanceof Error?e.message:"Learning report unavailable")}
   finally{if(!signal?.aborted)setBusy(false)}
  },[provider]);
- useEffect(()=>{const ctl=new AbortController();void load(ctl.signal);return()=>ctl.abort()},[load]);
+ useEffect(()=>{const ctl=new AbortController();const task=window.setTimeout(()=>{if(!ctl.signal.aborted)void load(ctl.signal)},0);return()=>{window.clearTimeout(task);ctl.abort()}},[load]);
  const latest=data?.history[0],v=data?.validation;
  return <section className="rounded-xl border border-border bg-panel p-4 space-y-4">
   <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs uppercase tracking-widest text-gold">Evidence · intelligence · learning</p><h2 className="text-lg font-semibold">AI learning progress</h2><p className="text-xs text-muted">{data?.identity??provider} · read-only persisted evidence</p></div><button className="rounded-lg border border-border bg-bg px-3 py-2 text-xs hover:border-gold disabled:opacity-40" disabled={busy} onClick={()=>void load()}>{busy?"Loading…":"Refresh learning progress"}</button></div>
