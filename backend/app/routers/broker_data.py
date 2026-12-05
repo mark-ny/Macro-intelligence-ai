@@ -225,3 +225,25 @@ async def provider_quality():
                 results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
         return {"reports":results,"cme_nq_verified":False,"live_failover_enabled":False}
     return await asyncio.to_thread(load)
+
+
+@router.get("/admin/connection-check",dependencies=[Depends(verify_admin)])
+async def connection_check():
+    """Observe the exact existing demo account without triggering a reconnect."""
+    if not feed.configured():return {"state":"configuration_required","recovery":feed.recovery_status()}
+    try:
+        account=await feed.account(require_hot=False)
+        return {"state":"connected" if account["hot"] else "cold","account":account,"recovery":feed.recovery_status()}
+    except feed.FeedError:
+        return {"state":"unavailable","recovery":feed.recovery_status()}
+
+@router.post("/admin/reconnect",dependencies=[Depends(verify_admin)])
+async def reconnect():
+    """Explicit recovery using server-held read-only credential; never reset quotas."""
+    if not feed.configured():raise HTTPException(409,"Broker configuration required")
+    try:
+        account=await feed.account()
+        return {"state":"connected" if account["hot"] else "cold","recovery":feed.recovery_status()}
+    except feed.FeedError:
+        # No raw upstream messages, passwords or account details.
+        return {"state":"blocked","recovery":feed.recovery_status()}
