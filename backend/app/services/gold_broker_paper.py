@@ -36,11 +36,39 @@ def rotate_validation(revision):
     retired=s.get("retired_validation_policies",[])
     if len(retired)>=64:return False
     s["retired_validation_policies"]=[*retired,old["policy_id"]]
-    s["last_retired_validation"]=validation.evidence(old)
+    s["last_retired_validation"]=validation.evidence(old,feed.now())
+    archive_validated_policy(s,old,feed.now())
     s.pop("validation",None)
     # Do not discard the current evidence unless a new screened cohort exists.
     if not validation.selected_policy(s):return False
     return commit(row,s,True)
+
+def archive_validated_policy(state,stats,now):
+    # Preserve separate policy-specific evidence, never transfer outcomes.
+    if not validation.evidence(stats,now)["alert_eligible"]:return
+    archive=[x for x in state.get("validated_policy_archive",[]) if x.get("policy_id")!=stats["policy_id"]]
+    state["validated_policy_archive"]=[*archive,deepcopy(stats)][-4:]
+
+def rollback_candidate(state,now):
+    old=state.get("validation")
+    if not old or state.get("active"):return None
+    current=validation.evidence(old,now)
+    # Do not interrupt an ordinary new cohort collecting its initial evidence.
+    if current["state"]=="collecting_evidence" or current["alert_eligible"]:return None
+    retired=state.get("retired_validation_policies",[])
+    if len(retired)>=64:return None
+    for stats in reversed(state.get("validated_policy_archive",[])):
+        pid=stats.get("policy_id")
+        if not pid or pid==old["policy_id"] or not validation.evidence(stats,now)["alert_eligible"]:continue
+        trial=deepcopy(state)
+        trial["validation"]=deepcopy(stats)
+        trial["retired_validation_policies"]=[p for p in retired if p!=pid]+[old["policy_id"]]
+        if not validation.selected_policy(trial):continue
+        trial["validated_policy_archive"]=[x for x in trial["validated_policy_archive"] if x.get("policy_id")!=pid]
+        trial["last_retired_validation"]=current
+        trial["rollback"]={"from":old["policy_id"],"to":pid,"at":now.isoformat(),"state":"restored_paused","reason":current["drift_state"]}
+        return trial
+    return None
 
 def setup_key(p):return sha256((learning.symbol()+"|"+p["confirmed_at"]).encode()).hexdigest()[:40]
 def quote_valid(quote,now):
@@ -115,6 +143,12 @@ def advance(state,paused,quote,candidate,now):
 def tick(quote,candidate):
     row=load_state(True)
     if not row:return None
+    from app.config import get_settings
+    if getattr(get_settings(),"tickerall_auto_policy_rollback_enabled",False):
+        restored=rollback_candidate(row["state"],feed.now())
+        if restored:
+            commit(row,restored,True)
+            return None
     if candidate and not candidate.get("policy_id"):candidate=None
     s,paused,event=advance(row["state"],row["paused"],quote,candidate,feed.now())
     if s!=row["state"] or paused!=row["paused"]:
