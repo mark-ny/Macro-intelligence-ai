@@ -1,7 +1,7 @@
 """Prospective regime evidence, never model confidence or a direction generator."""
 from math import isfinite,sqrt
 from datetime import timedelta
-from app.services.tickerall_service import parse
+from app.services.tickerall_service import parse,FeedError
 from app.services.regime_strategy import REGIMES
 
 MIN=20
@@ -27,7 +27,7 @@ def assess(bucket,now):
     p=w/n if n else None;z=1.96
     lower=max(0,(p+z*z/(2*n)-z*sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n)) if n and 0<=w<=n else None
     try:fresh=bool(b["latest_at"] and timedelta(0)<=now-parse(b["latest_at"])<=timedelta(days=14))
-    except (TypeError,ValueError):fresh=False
+    except (TypeError,ValueError,AttributeError,FeedError):fresh=False
     reasons=[]
     if n<MIN:reasons.append("insufficient_regime_evidence")
     if not fresh:reasons.append("stale_regime_evidence")
@@ -53,7 +53,7 @@ def nasdaq_buckets(rows,now):
             f=row["forward"]
             if name not in REGIMES or not f:continue
             valid.append((evaluated,name,f))
-        except (KeyError,TypeError,ValueError,AttributeError):continue
+        except (KeyError,TypeError,ValueError,AttributeError,FeedError):continue
     for evaluated,name,f in sorted(valid,key=lambda item:item[0]):
         out[name]=add(out[name],f.get("target_win") is True,f.get("unknown") is True,f.get("net_r"),evaluated.isoformat(),f.get("reason"))
     return out
