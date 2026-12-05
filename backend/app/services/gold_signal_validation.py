@@ -5,6 +5,9 @@ Unknown, flat, timeout and operator exits count as failures for this metric.
 Existing paper records without policy IDs are excluded, not relabeled.
 """
 from math import sqrt,isfinite
+from datetime import timedelta
+from app.services.continuous_learning_service import digest
+from app.services import tickerall_service as feed
 import numpy as np
 from app.services import gold_broker_learning as learning,gold_paper_feedback as feedback,gold_specialists as specialists
 from app.services.intraday_learning_service import SHAPE,action
@@ -45,7 +48,7 @@ def record(stats,kind,event):
         cal["bins"]=bins;out["calibration"]=cal
     return out
 
-def evidence(stats):
+def evidence(stats,now=None):
     n=stats["outcomes"] if stats else 0
     w=stats["target_wins"] if stats else 0
     u=stats["unknown"] if stats else 0
@@ -57,19 +60,23 @@ def evidence(stats):
     recent=stats.get("recent",[]) if stats else []
     rn=len(recent);rw=sum(x["win"] for x in recent);ru=sum(x["unknown"] for x in recent);rr=sum(x["net_r"] for x in recent)
     drift_ok=rn>=30 and rw/rn>=TARGET and ru/rn<=MAX_UNKNOWN and rr>0
+    fresh=True
+    if now is not None:
+        try:fresh=bool(recent and timedelta(0)<=now-feed.parse(recent[-1]["closed_at"])<=timedelta(days=14))
+        except (KeyError,TypeError,ValueError,feed.FeedError):fresh=False
     cal=stats.get("calibration",{}) if stats else {}
     cn=cal.get("n",0)
     calibration={"samples":cn,"brier":cal.get("brier_sum",0)/cn if cn else None,"bins":[{"bin":int(k),"n":b["n"],"mean_score":b["predicted_sum"]/b["n"],"observed":b["wins"]/b["n"]} for k,b in sorted(cal.get("bins",{}).items())]}
     specialist_policy=bool(stats and stats["policy_id"].endswith("-specialist-v1"))
     calibration_ok=not specialist_policy or (cn>=MIN_OUTCOMES and calibration["brier"]<.25)
-    passed=bool(calibration_ok and drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
+    passed=bool(fresh and calibration_ok and drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
     return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
         "observed_win_rate":p,"wilson_lower":max(0,lower) if lower is not None else None,"mean_net_r":mean_r,
         "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
         "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
         "calibration":calibration,"alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {},
-        "recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
-        "drift_state":"stable" if drift_ok else "collecting_recent_evidence" if rn<30 else "recent_performance_below_gate"}
+        "fresh_evidence":fresh,"recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
+        "drift_state":"stale_evidence" if not fresh and rn else "stable" if drift_ok else "collecting_recent_evidence" if rn<30 else "recent_performance_below_gate"}
 
 def policies(row):
     if not row or not row.get("forward"):return []
@@ -92,7 +99,7 @@ def selected_policy(state):
     stats=state.get("validation")
     pinned=stats["policy_id"] if stats else None
     retired=set(state.get("retired_validation_policies",[]))
-    query=learning.cohorts("id,artifact,forward")
+    query=learning.cohorts("id,artifact,forward,historical")
     if pinned:
         rows=query.eq("id",pinned.split(":")[0]).limit(1).execute().data
     else:
@@ -102,12 +109,14 @@ def selected_policy(state):
             policy_id,raw,feedback_artifact=item[:3]
             if policy_id in retired or (pinned and pinned!=policy_id):continue
             q=np.asarray(raw,dtype=float)
-            if q.shape==SHAPE and np.isfinite(q).all():return (policy_id,q,feedback_artifact,*item[3:])
+            audit=(row.get("historical") or {}).get("learning_audit",{})
+            hash_key="replay_weight_hash" if ":replay" in policy_id else "incumbent_weight_hash"
+            if q.shape==SHAPE and np.isfinite(q).all() and audit.get(hash_key)==digest(raw):return (policy_id,q,feedback_artifact,*item[3:])
     return None
 
 def qualify_model(candidates,features,state,policy):
     stats=state.get("validation")
-    result=evidence(stats)
+    result=evidence(stats,feed.now())
     if not policy:return [],{**result,"model_state":"awaiting_forward_validated_model","alert_eligible":False}
     policy_id,q=policy[:2]
     feedback_artifact=policy[2] if len(policy)>2 else None
