@@ -8,7 +8,7 @@ from app.services import tickerall_service as feed
 from app.services import gold_broker_learning as learning,gold_signal_validation as validation
 START=10000.;FEE=.00025;RISK=.005;MAX_NOTIONAL=.1;DAILY_LOSS=.02;GAP=45
 def initial():
-    return {"equity":START,"day":feed.now().date().isoformat(),"day_start_equity":START,"active":None,"last_setup":None,"wins":0,"losses":0,"unknown":0,"loss_reasons":{}}
+    return {"equity":START,"peak_equity":START,"day":feed.now().date().isoformat(),"day_start_equity":START,"active":None,"last_setup":None,"wins":0,"losses":0,"unknown":0,"loss_reasons":{}}
 def key():return {"dataset":feed.dataset(),"symbol":learning.symbol()}
 def table(name):
     k=key()
@@ -36,11 +36,48 @@ def rotate_validation(revision):
     retired=s.get("retired_validation_policies",[])
     if len(retired)>=64:return False
     s["retired_validation_policies"]=[*retired,old["policy_id"]]
-    s["last_retired_validation"]=validation.evidence(old)
+    s["last_retired_validation"]=validation.evidence(old,feed.now())
+    archive_validated_policy(s,old,feed.now())
     s.pop("validation",None)
     # Do not discard the current evidence unless a new screened cohort exists.
     if not validation.selected_policy(s):return False
     return commit(row,s,True)
+
+def archive_validated_policy(state,stats,now):
+    # Preserve separate policy-specific evidence, never transfer outcomes.
+    if not validation.evidence(stats,now)["alert_eligible"]:return
+    archive=[x for x in state.get("validated_policy_archive",[]) if x.get("policy_id")!=stats["policy_id"]]
+    state["validated_policy_archive"]=[*archive,deepcopy(stats)][-4:]
+
+def rollback_candidate(state,now):
+    old=state.get("validation")
+    if not old or state.get("active"):return None
+    current=validation.evidence(old,now)
+    # Do not interrupt an ordinary new cohort collecting its initial evidence.
+    if current["state"]=="collecting_evidence" or current["alert_eligible"]:return None
+    retired=state.get("retired_validation_policies",[])
+    if len(retired)>=64:return None
+    for stats in reversed(state.get("validated_policy_archive",[])):
+        pid=stats.get("policy_id")
+        if not pid or pid==old["policy_id"] or not validation.evidence(stats,now)["alert_eligible"]:continue
+        trial=deepcopy(state)
+        trial["validation"]=deepcopy(stats)
+        trial["retired_validation_policies"]=[p for p in retired if p!=pid]+[old["policy_id"]]
+        if not validation.selected_policy(trial):continue
+        trial["validated_policy_archive"]=[x for x in trial["validated_policy_archive"] if x.get("policy_id")!=pid]
+        trial["last_retired_validation"]=current
+        trial["rollback"]={"from":old["policy_id"],"to":pid,"at":now.isoformat(),"state":"restored_paused","reason":current["drift_state"]}
+        return trial
+    return None
+
+def risk_fraction(state,candidate):
+    equity=state["equity"];peak=max(equity,state.get("peak_equity",START))
+    if not isfinite(equity) or not isfinite(peak) or equity<=0:return 0.
+    drawdown=1-equity/peak
+    if drawdown>=.10-1e-9:return 0.
+    fraction=RISK*(.5 if drawdown>=.05-1e-9 else 1.)
+    if candidate.get("entry_regime")=="aligned_volatile":fraction*=.5
+    return fraction
 
 def setup_key(p):return sha256((learning.symbol()+"|"+p["confirmed_at"]).encode()).hexdigest()[:40]
 def quote_valid(quote,now):
@@ -70,6 +107,7 @@ def advance(state,paused,quote,candidate,now):
         if reason:
             if not isfinite(pnl):return s,True,None
             s["equity"]=round(s["equity"]+pnl,6);s["active"]=None
+            s["peak_equity"]=max(s.get("peak_equity",START),s["equity"])
             s["wins"]+=int(pnl>0);s["losses"]+=int(pnl<=0)
             if pnl<=0:s["loss_reasons"][reason]=s["loss_reasons"].get(reason,0)+1
             event={**active,"exit":exit_price,"closed_at":t.isoformat(),"reason":reason,"pnl":round(pnl,6),"execution":"simulation_only"}
@@ -93,12 +131,14 @@ def advance(state,paused,quote,candidate,now):
         from app.services.gold_specialists import context
         before=candidate.get("specialist_context");after=context({**candidate,"net_rr":net_rr})
         if not before or before!=after:return s,paused,None
-    units=min(s["equity"]*RISK/risk,s["equity"]*MAX_NOTIONAL/entry)
+    fraction=risk_fraction(s,candidate)
+    if fraction<=0:return s,True,None
+    units=min(s["equity"]*fraction/risk,s["equity"]*MAX_NOTIONAL/entry)
     if not isfinite(units) or units<=0:return s,paused,None
     t=feed.parse(quote["timestamp"]).isoformat()
     active={"id":sid,"model":candidate["model"],"side":side,"entry":entry,"stop":stop,"target":target,"units":units,"risk_usd":risk*units,
        "opened_at":t,"last_observed_at":t,"mark_price":bid if side==1 else ask,"unrealized_pnl":-(ask-bid)*units-FEE*(bid+ask)*units,
-       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"],"net_rr":net_rr}
+       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"],"net_rr":net_rr,"risk_fraction":fraction}
     policy_id=candidate.get("policy_id")
     if policy_id:
         stats=s.get("validation")
@@ -115,6 +155,12 @@ def advance(state,paused,quote,candidate,now):
 def tick(quote,candidate):
     row=load_state(True)
     if not row:return None
+    from app.config import get_settings
+    if getattr(get_settings(),"tickerall_auto_policy_rollback_enabled",False):
+        restored=rollback_candidate(row["state"],feed.now())
+        if restored:
+            commit(row,restored,True)
+            return None
     if candidate and not candidate.get("policy_id"):candidate=None
     s,paused,event=advance(row["state"],row["paused"],quote,candidate,feed.now())
     if s!=row["state"] or paused!=row["paused"]:

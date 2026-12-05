@@ -14,7 +14,7 @@ from app.services.data_status_service import get_data_status
 from app.services import macro_indicators_service
 from app.deps import verify_refresh_token
 from app.scheduler import shutdown_scheduler, start_scheduler
-from app.services import tickerall_stream,gold_broker_runtime,terminal_live_service
+from app.services import tickerall_service,tickerall_stream,gold_broker_runtime,terminal_live_service
 from app.routers import (
     ai_decision,
     intelligence,
@@ -45,6 +45,7 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     if settings.enable_internal_scheduler:
         start_scheduler()
+    tickerall_service.start_recovery()
     tickerall_stream.start()
     gold_broker_runtime.start()
     terminal_live_service.start()
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
         await terminal_live_service.stop()
         await gold_broker_runtime.stop()
         await tickerall_stream.stop()
+        await tickerall_service.stop_recovery()
         if settings.enable_internal_scheduler:
             shutdown_scheduler()
 

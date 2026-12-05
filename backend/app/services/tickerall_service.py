@@ -30,7 +30,7 @@ def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
 def retry_delay(default):
-    return max(default,min(120,max(retry_remaining(),read_retry_remaining())))
+    return max(default,min(3600,max(retry_remaining(),read_retry_remaining())))
 def connected():
     RECOVERY.update(state="connected",failures=0,next_attempt=0.,last_error=None,last_connected_at=iso(now()))
 class FeedError(Exception):pass
@@ -150,9 +150,16 @@ async def recover():
         if a.get("hot") is True:
             connected()
             return a
+        if read_retry_remaining():raise FeedError("ProviderRateCooldown")
         if retry_remaining():
             # Keep the actual failure visible; cooldown is a safety mechanism.
             raise FeedError("BrokerReconnectCooldown")
+        # Never reconnect during a confirmed closure; unknown calendars are not proof of closure.
+        from app.services import broker_session_calendar as calendar
+        syms=symbols() if hasattr(s,"tickerall_gold_symbol") else []
+        if syms and all(calendar.status(sym,now())["state"]=="reviewed_closed" for sym in syms):
+            RECOVERY.update(state="reviewed_closed",last_error=None)
+            raise FeedError("BrokerMarketClosed")
         # Fresh exact-account verification immediately before the mutation.
         # cached_cold_roster never returns cached data outside active cooldown.
         RECOVERY.update(state="reconnecting",next_attempt=time.monotonic()+300,last_attempt_at=iso(now()),last_error=None)
@@ -400,4 +407,36 @@ async def scheduled():
         errors={**result.get("asset_errors",{})}
         for extra in bootstrap:errors.update(extra.get("asset_errors",{}))
         return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"recovery":recovery_status(),"asset_errors":errors}
-    except FeedError as exc:return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
+    except FeedError as exc:
+        if str(exc)=="BrokerMarketClosed":return {"state":"reviewed_closed","recovery":recovery_status(),"asset_errors":{}}
+        return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
+
+
+# One bounded startup recovery task, only when no existing live collector
+# already performs the same operation. No artificial keep-alive requests.
+STARTUP_TASK=None
+async def startup_recovery():
+    try:
+        await asyncio.wait_for(account(),timeout=60)
+    except asyncio.CancelledError:raise
+    except (FeedError,TimeoutError):
+        # Existing diagnostics and scheduled refresh report the next attempt.
+        pass
+
+def start_recovery():
+    global STARTUP_TASK
+    s=get_settings()
+    if (configured() and getattr(s,"tickerall_auto_reconnect_enabled",False)
+        and getattr(s,"tickerall_demo_investor_password","")
+        and getattr(s,"tickerall_history_enabled",False)
+        and not getattr(s,"tickerall_stream_enabled",False)
+        and not getattr(s,"tickerall_live_research_enabled",False)
+        and (STARTUP_TASK is None or STARTUP_TASK.done())):
+        STARTUP_TASK=asyncio.create_task(startup_recovery())
+
+async def stop_recovery():
+    global STARTUP_TASK
+    if STARTUP_TASK is not None:
+        STARTUP_TASK.cancel()
+        await asyncio.gather(STARTUP_TASK,return_exceptions=True)
+        STARTUP_TASK=None
