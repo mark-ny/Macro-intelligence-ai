@@ -302,8 +302,7 @@ async def repair_recent_gap(symbol,frame,slot=None):
         from app.services import broker_session_calendar as calendar
         intervals=calendar.windows(symbol,now())
         if intervals is not None:
-            delta=timedelta(seconds=FRAMES[frame])
-            gaps=[(a,b) for a,b in gaps if calendar.covers(intervals,a-delta,b+2*delta)]
+            gaps=calendar.repair_gaps(h["bars"],FRAMES[frame],now(),intervals)
         if not gaps:return {"state":"no_short_gap","calendar_mode":"operator_reviewed" if intervals is not None else "heuristic","asset_errors":{}}
         # Rotate across candidates, rather than retry a normal closure first
         # on every scheduled invocation. No extra candle call per invocation.
