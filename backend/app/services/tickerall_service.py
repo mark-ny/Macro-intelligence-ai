@@ -1,5 +1,6 @@
 """Private MT5 demo feed; GET-only provider client, no trading capability."""
 import asyncio,time
+from uuid import uuid4
 from datetime import datetime,timezone,timedelta
 from hashlib import sha256
 from math import isfinite
@@ -24,7 +25,7 @@ def read_retry_remaining():
     return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
@@ -91,11 +92,19 @@ async def cached_cold_roster():
         return a
 
 def reconnect_error(resp):
-    code=None
+    code=None;details={}
     try:
-        if len(getattr(resp,"content",b""))<=8192:code=resp.json().get("error")
+        if len(getattr(resp,"content",b""))<=8192:
+            body=resp.json()
+            code=body.get("error")
+            if isinstance(body.get("details"),dict):details=body["details"]
     except (ValueError,TypeError,AttributeError):pass
+    if code=="BROKER_AUTH_FAILED" and details.get("reason")=="ACCOUNT_NOT_READY" and details.get("credentialRejected") is False:return "BrokerReconnectAccountNotReady"
     if code=="BROKER_AUTH_FAILED":return "BrokerReconnectCredentialRejected"
+    if code=="INVESTOR_ONLY_KEY":return "BrokerReconnectInvestorRequired"
+    if code in ("BROKER_ACCOUNT_HELD_BY_ANOTHER_KEY","BROKER_ACCOUNT_ALREADY_LINKED"):return "BrokerReconnectAccountScope"
+    if code in ("FREE_TIER_LIVE_REJECTED","DEMO_ACCOUNT_RESERVED","TIER_ACCOUNT_CAP_REACHED"):return "BrokerReconnectPlanRejected"
+    if code=="PASSWORD_CHANGE_REQUIRES_RECONNECT":return "BrokerReconnectManualChangeRequired"
     if resp.status_code in (401,403):return "BrokerReconnectAccessRejected"
     if resp.status_code==429:return "BrokerReconnectRateLimited"
     if resp.status_code==404:return "BrokerReconnectEndpointUnavailable"
@@ -103,8 +112,34 @@ def reconnect_error(resp):
     return "BrokerReconnectHTTP"+str(resp.status_code)
 
 def retry_after(resp):
-    try:return max(60,min(3600,int(resp.headers.get("Retry-After","60"))))
-    except (ValueError,TypeError,AttributeError):return 60
+    waits=[60]
+    try:waits.append(int(resp.headers.get("Retry-After","60")))
+    except (ValueError,TypeError,AttributeError):pass
+    try:
+        if len(getattr(resp,"content",b""))<=8192:waits.append(int(resp.json().get("details",{}).get("retryAfterSeconds",0)))
+    except (ValueError,TypeError,AttributeError):pass
+    return min(3600,max(waits))
+
+def reconnect_request(s,a):
+    # Explicit opt-in via the complete broker login. No fallback after a rejected
+    # write. The provider's read-only/investor-only key supports /v1/sessions.
+    login=getattr(s,"tickerall_demo_login","").strip()
+    server=getattr(s,"tickerall_demo_server","").strip()
+    payload={"password":s.tickerall_demo_investor_password}
+    if not login and not server:return path("reconnect"),payload
+    if not re.fullmatch(r"[0-9]{4,20}",login) or not server or len(server)>160:
+        raise FeedError("BrokerReconnectIdentityConfiguration")
+    if a.get("server")!=server or a.get("accountNumber")!="****"+login[-4:]:
+        raise FeedError("BrokerReconnectIdentityConfiguration")
+    return "/v1/sessions",{"broker":"mt5","server":server,"account":login,**payload}
+
+def confirm_session_response(resp,s,endpoint):
+    if endpoint!="/v1/sessions":return
+    try:
+        body=resp.json()
+        if body.get("accountId")==s.tickerall_account_id and body.get("isDemo") is True:return
+    except (ValueError,TypeError,AttributeError):pass
+    raise FeedError("BrokerReconnectIdentityConfiguration")
 
 async def recover():
     s=get_settings()
@@ -124,13 +159,15 @@ async def recover():
         rate_wait=0
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=8),follow_redirects=False) as client:
-                resp=await client.post(BASE+path("reconnect"),headers={"Authorization":"Bearer "+s.tickerall_api_key},json={"password":s.tickerall_demo_investor_password})
+                endpoint,payload=reconnect_request(s,a)
+                resp=await client.post(BASE+endpoint,headers={"Authorization":"Bearer "+s.tickerall_api_key,"Idempotency-Key":str(uuid4())},json=payload)
             if resp.status_code not in (200,202):
                 error=reconnect_error(resp)
-                if resp.status_code==429:rate_wait=retry_after(resp)
-                if error in ("BrokerReconnectCredentialRejected","BrokerReconnectAccessRejected","BrokerReconnectEndpointUnavailable"):
+                if resp.status_code in (429,503) or error=="BrokerReconnectAccountNotReady":rate_wait=retry_after(resp)
+                if error in ("BrokerReconnectCredentialRejected","BrokerReconnectAccessRejected","BrokerReconnectEndpointUnavailable","BrokerReconnectInvestorRequired","BrokerReconnectAccountScope","BrokerReconnectPlanRejected","BrokerReconnectManualChangeRequired"):
                     RECOVERY.update(state="operator_action_required",next_attempt=time.monotonic()+3600)
                 raise FeedError(error)
+            confirm_session_response(resp,s,endpoint)
             # Never replay a POST; confirm via read-only roster, not response.
             for attempt in range(4):
                 a=await roster_account()
@@ -149,6 +186,7 @@ async def recover():
             RECOVERY["last_error"]=reason
             import logging
             logging.getLogger(__name__).warning("TickerAll reconnect: %s",reason)
+            if reason=="BrokerReconnectIdentityConfiguration":RECOVERY.update(state="operator_action_required",next_attempt=time.monotonic()+3600)
             if RECOVERY["state"]!="operator_action_required":
                 RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+max(rate_wait,min(1800,120*2**min(RECOVERY["failures"]-1,4))))
             raise FeedError(reason) from None

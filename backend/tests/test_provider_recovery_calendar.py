@@ -95,3 +95,28 @@ def test_historical_continuity_never_claims_live_or_future_reference():
     status=continuity.report("tickerall","GOLD",ref)
     assert status["live_failover"]=="blocked_no_verified_equivalent_feed"
     assert not status["can_substitute_for_live_quote"] and not status["can_mix_training_datasets"]
+
+
+def test_documented_session_recovery_requires_matching_demo_identity(monkeypatch):
+    s=SimpleNamespace(tickerall_account_id="demo",tickerall_demo_login="12345678",tickerall_demo_server="Fixture-Demo",tickerall_demo_investor_password="fixture-password")
+    account={"server":"Fixture-Demo","accountNumber":"****5678"}
+    endpoint,payload=feed.reconnect_request(s,account)
+    assert endpoint=="/v1/sessions" and payload["account"]=="12345678" and payload["broker"]=="mt5"
+    feed.confirm_session_response(SimpleNamespace(json=lambda:{"accountId":"demo","isDemo":True}),s,endpoint)
+    with pytest.raises(feed.FeedError,match="IdentityConfiguration"):
+        feed.confirm_session_response(SimpleNamespace(json=lambda:{"accountId":"other","isDemo":True}),s,endpoint)
+    with pytest.raises(feed.FeedError,match="IdentityConfiguration"):
+        feed.reconnect_request(s,{**account,"accountNumber":"****0000"})
+
+def test_not_ready_is_transient_not_bad_password():
+    response=SimpleNamespace(status_code=401,content=b"{}",headers={"Retry-After":"120"},json=lambda:{"error":"BROKER_AUTH_FAILED","details":{"reason":"ACCOUNT_NOT_READY","credentialRejected":False,"retryAfterSeconds":180}})
+    assert feed.reconnect_error(response)=="BrokerReconnectAccountNotReady"
+    assert feed.retry_after(response)==180
+
+def test_quality_audit_never_invents_verified_feed(monkeypatch):
+    monkeypatch.setattr(calendar,"get_settings",lambda:SimpleNamespace(tickerall_session_calendar_json=""))
+    bars=[{"datetime":(T+timedelta(minutes=i)).isoformat(),"open":2,"high":3,"low":1,"close":2} for i in (0,15,45,45,90)]
+    report=continuity.quality_report("tickerall","GOLD",bars,900,T+timedelta(minutes=60))
+    assert report["valid_completed_bars"]==3 and report["duplicate_timestamps"]==1 and report["invalid_bars"]==1
+    assert report["observed_gaps"]==1 and report["confirmed_session_gaps"]==0
+    assert not report["independent_feed_verified"] and not report["can_mix_training_datasets"]

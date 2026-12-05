@@ -329,7 +329,14 @@ async def refresh():
             historical["specialists"]={k:v for k,v in expert.items() if k!="tables"}
             row={"dataset":feed.dataset(),"symbol":symbol(),"version":VERSION,"observation_date":bars[-1]["datetime"][:10],"frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":historical}
             await asyncio.to_thread(lambda:scoped("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
-            return {"state":"frozen","asset_errors":{}}
+            saved=await asyncio.to_thread(lambda:cohorts("artifact,historical").eq("observation_date",row["observation_date"]).limit(1).execute().data)
+            if not saved:raise RuntimeError("ModelPersistenceMissing")
+            actual=saved[0]["artifact"];persisted=saved[0]["historical"]["learning_audit"]
+            if digest(actual["q"])!=persisted["incumbent_weight_hash"] or digest(actual["experience_replay"]["q"])!=persisted["replay_weight_hash"]:raise RuntimeError("ModelPersistenceHashMismatch")
+            memory=actual.get("retention_challenger")
+            if memory and digest(memory["q"])!=memory["weight_hash"]:raise RuntimeError("RetentionPersistenceHashMismatch")
+            if persisted["incumbent_nonzero_weights"]==0 or persisted["replay_nonzero_weights"]==0:return {"state":"frozen_no_nonzero_weights","audit":persisted,"asset_errors":{}}
+            return {"state":"frozen_verified","audit":persisted,"asset_errors":{}}
         except Exception as exc:return {"state":"failed","asset_errors":{"gold_broker_learning":type(exc).__name__}}
 def report():
     if not feed.configured() or not symbol():return {"state":"disabled","counts":{},"history":[],"required_m15":MIN}

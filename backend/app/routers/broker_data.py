@@ -58,7 +58,23 @@ async def quote_stream(request:Request):
 
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
-    return await feed.scheduled()
+    result=await feed.scheduled()
+    recovery=result.get("recovery",{})
+    if recovery.get("state")=="operator_action_required":
+        # Durable daily dedup; never include credentials or raw upstream text.
+        try:
+            from app.services.telegram_alert_service import configuration,valid_config,deliver
+            from app.services.signal_lifecycle_service import destination_hash
+            enabled,token,chat=configuration()
+            if enabled and valid_config(token,chat):
+                day=feed.now().date().isoformat()
+                key="broker-health:v1:"+feed.dataset()[:12]+":"+day+":"+destination_hash(token,chat)[:16]
+                state,_=await deliver(key,"XAUUSD",{"kind":"broker_health","state":"operator_action_required"},
+                    "Macro Intelligence AI: TickerAll Gold demo reconnection requires attention. Review broker connection diagnostics in the admin terminal. Live Gold signals remain withheld.",token,chat)
+                result["health_notification"]=state
+        except Exception:
+            result["health_notification"]="unconfirmed"
+    return result
 
 from pydantic import BaseModel,Field
 
@@ -189,3 +205,23 @@ async def nasdaq_learning_status():
 async def nasdaq_learning_refresh():
     from app.services import nasdaq_broker_learning as nasdaq
     return await nasdaq.refresh()
+
+
+@router.get("/admin/provider-quality",dependencies=[Depends(verify_admin)])
+async def provider_quality():
+    from app.services import provider_continuity as continuity,marginpad_service as mp
+    def load():
+        results=[]
+        if feed.configured():
+            for symbol in feed.symbols():
+                for frame in ("M15","H1","H4"):
+                    bars=feed.history(symbol,frame)["bars"]
+                    results.append({"timeframe":frame,**continuity.quality_report("tickerall",symbol,bars,feed.FRAMES[frame],feed.now())})
+        if mp.enabled():
+            for frame in ("M15","H1","H4"):
+                rows=mp.rows(frame,limit=600)
+                bars=[{**b,"datetime":b.get("datetime",b.get("bar_start"))} for b in rows]
+                bars.sort(key=lambda b:b["datetime"] or "")
+                results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
+        return {"reports":results,"cme_nq_verified":False,"live_failover_enabled":False}
+    return await asyncio.to_thread(load)
