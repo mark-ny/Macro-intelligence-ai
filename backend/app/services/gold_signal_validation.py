@@ -53,13 +53,18 @@ def evidence(stats,now=None):
     w=stats["target_wins"] if stats else 0
     u=stats["unknown"] if stats else 0
     days=len(stats["days"]) if stats else 0
+    if not 0<=w<=n or not 0<=u<=n or not isfinite(stats["net_r"] if stats else 0):
+        raise ValueError("Invalid policy evidence")
     p=w/n if n else None
     z=1.96
     lower=(p+z*z/(2*n)-z*sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n) if n else None
     mean_r=stats["net_r"]/n if n else None
     recent=stats.get("recent",[]) if stats else []
     rn=len(recent);rw=sum(x["win"] for x in recent);ru=sum(x["unknown"] for x in recent);rr=sum(x["net_r"] for x in recent)
-    drift_ok=rn>=30 and rw/rn>=TARGET and ru/rn<=MAX_UNKNOWN and rr>0
+    cumulative=peak=drawdown=0.0
+    for item in recent:
+        cumulative+=item["net_r"];peak=max(peak,cumulative);drawdown=max(drawdown,peak-cumulative)
+    drift_ok=rn>=30 and rw/rn>=TARGET and ru/rn<=MAX_UNKNOWN and rr>0 and drawdown<10
     fresh=True
     if now is not None:
         try:fresh=bool(recent and timedelta(0)<=now-feed.parse(recent[-1]["closed_at"])<=timedelta(days=14))
@@ -75,7 +80,7 @@ def evidence(stats,now=None):
         "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
         "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
         "calibration":calibration,"alert_eligible":passed,"loss_reasons":stats["loss_reasons"] if stats else {},
-        "fresh_evidence":fresh,"recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
+        "fresh_evidence":fresh,"recent_drawdown_r":drawdown,"recent_outcomes":rn,"recent_win_rate":rw/rn if rn else None,"recent_mean_net_r":rr/rn if rn else None,
         "drift_state":"stale_evidence" if not fresh and rn else "stable" if drift_ok else "collecting_recent_evidence" if rn<30 else "recent_performance_below_gate"}
 
 def policies(row):
