@@ -102,5 +102,5 @@ def scan():
         result["state"]="model_qualified_research" if selected else "model_abstained"
         result["validation"]=evidence
     else:
-        result["validation"]={**validation.evidence(state.get("validation")),"model_state":"no_technical_setup"}
+        result["validation"]={**validation.evidence(state.get("validation"),feed.now()),"model_state":"no_technical_setup"}
     return result
