@@ -49,6 +49,9 @@ def forward(artifact,frozen):
     if rule:
         from app.services.proxy_signal_evidence import measure
         result["signal_evidence"]=measure(bars[:end],engine.event_map(bars[:end],d[3]),{**rule,"entry":"next_open"},d,q,start,end)
+    if artifact.get("regime_strategy"):
+        from app.services import regime_strategy
+        result["regime_strategy"]=regime_strategy.forward(artifact["regime_strategy"],bars[:end],engine.event_map(bars[:end],d[3]),d,rule,start,end)
     if artifact.get("adaptive_exit_rule") and rule:
         events=engine.event_map(bars[:end],d[3]);adaptive=engine.simulate(bars[:end],events,artifact["adaptive_exit_rule"],start,end);base=engine.simulate(bars[:end],events,rule,start,end)
         result["adaptive_exit_challenger"]={"rule":artifact["adaptive_exit_rule"],"forward":adaptive,"incumbent":base,"state":"review_only" if adaptive["trades"]>=10 and base["trades"]>=10 and not adaptive["unresolved"] and not base["unresolved"] and adaptive["net_sum_pct"]>max(0,base["net_sum_pct"]) else "no_demonstrated_edge","automatic_promotion":False}
