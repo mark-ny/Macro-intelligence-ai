@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeBars,heikin,average,computeStudy,studyNames} from "../src/app/ict-workspace/chartStudies.ts";
+import {pointsNeeded,nearestAnchor} from "../src/app/ict-workspace/chartDrawings.ts";
+const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
+test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
+ const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
+ assert.deepEqual(rows,[bars[0],bars[1]]);
+});
+test("moving averages have warmup and do not depend on future bars",()=>{
+ assert.deepEqual(average([1,2,3,4],3),[null,null,2,3]);
+ assert.deepEqual(average([1,2,3,4],3,"ema"),[null,null,2,3]);
+ for(const id of studyNames){
+  const config={id,period:14,color:"#123456"};
+  const full=computeStudy(bars,config),prefix=computeStudy(bars.slice(0,60),config);
+  assert.equal(full.length,prefix.length);
+  full.forEach((p,i)=>{
+   assert.deepEqual(p.values.slice(0,60),prefix[i].values,id);
+   assert.ok(p.values.every(v=>v===null||Number.isFinite(v)),id);
+  });
+ }
+});
+test("Heikin Ashi uses past state without mutating raw candles",()=>{
+ const raw=structuredClone(bars);
+ assert.deepEqual(heikin(bars).slice(0,20),heikin(bars.slice(0,20)));
+ assert.deepEqual(bars,raw);
+});
+test("drawing anchors are individually addressable",()=>{
+ const a={date:bars[0].datetime,price:100},b={date:bars[1].datetime,price:110};
+ assert.equal(pointsNeeded("position"),3);
+ assert.equal(pointsNeeded("level"),1);
+ assert.equal(pointsNeeded("channel"),3);
+ assert.deepEqual(nearestAnchor([{kind:"trend",a,b}],{x:20,y:110},p=>({x:p===a?0:20,y:p.price})),{index:0,anchor:1});
+});
