@@ -43,3 +43,32 @@ async def gold_rest(symbol):
     if not (await native.account(require_hot=False))["hot"]:raise native.FeedError("BrokerSessionCold")
     p=await native.get(native.path("symbols/"+quote(symbol,safe="")+"/quote"))
     return rest_reference(symbol,p,native.now())
+
+
+def quality_report(provider,symbol,bars,seconds,as_of):
+    """Bounded audit of native completed bars; never assume weekends/holidays."""
+    from app.services import broker_session_calendar as calendar
+    stamps=[];invalid=0;duplicates=0;seen=set()
+    for bar in bars[-600:]:
+        try:
+            stamp=native.parse(bar["datetime"])
+            if stamp+timedelta(seconds=seconds)>as_of:raise ValueError()
+            o,h,l,c=(native.finite(bar[k]) for k in ("open","high","low","close"))
+            if l<=0 or not l<=min(o,c)<=max(o,c)<=h:raise ValueError()
+            if stamp in seen:duplicates+=1;continue
+            seen.add(stamp);stamps.append(stamp)
+        except (KeyError,TypeError,ValueError,OverflowError,AttributeError,native.FeedError):invalid+=1
+    stamps.sort()
+    delta=timedelta(seconds=seconds)
+    schedule=calendar.status(symbol,as_of,provider)
+    intervals=calendar.windows(symbol,as_of,provider)
+    gaps=[(a+delta,b-delta) for a,b in zip(stamps,stamps[1:]) if b-a>delta]
+    # Only exact reviewed windows permit asserting missing session data.
+    confirmed=[(a,b) for a,b in gaps if intervals and calendar.covers(intervals,a,b+delta)]
+    return {"provider":provider,"symbol":symbol,"valid_completed_bars":len(stamps),
+            "invalid_bars":invalid,"duplicate_timestamps":duplicates,
+            "latest_completed_at":(stamps[-1]+delta).isoformat() if stamps else None,
+            "age_seconds":max(0,int((as_of-stamps[-1]-delta).total_seconds())) if stamps else None,
+            "observed_gaps":len(gaps),"confirmed_session_gaps":len(confirmed),
+            "unclassified_gaps":len(gaps)-len(confirmed),"calendar_state":schedule["state"],
+            "independent_feed_verified":False,"can_mix_training_datasets":False}
