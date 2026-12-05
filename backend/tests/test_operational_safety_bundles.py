@@ -95,3 +95,18 @@ def test_gold_adaptive_risk_only_reduces_and_halts():
     assert paper.risk_fraction({"equity":10000,"peak_equity":10000},{})==paper.RISK
     assert paper.risk_fraction({"equity":9500,"peak_equity":10000},{"entry_regime":"aligned_volatile"})==paper.RISK*.25
     assert paper.risk_fraction({"equity":9000,"peak_equity":10000},{})==0.
+
+
+@pytest.mark.asyncio
+async def test_reconnect_cannot_mutate_during_provider_read_cooldown(monkeypatch):
+    import time
+    s=SimpleNamespace(tickerall_auto_reconnect_enabled=True,tickerall_demo_investor_password="fixture")
+    monkeypatch.setattr(feed,"get_settings",lambda:s)
+    monkeypatch.setattr(feed,"RECOVERY",{"state":"idle","next_attempt":0.,"failures":0})
+    monkeypatch.setattr(feed,"GET_COOLDOWN",{"until":time.monotonic()+900})
+    monkeypatch.setattr(feed,"cached_cold_roster",AsyncMock(return_value={"hot":False}))
+    def no_client(*args,**kwargs):raise AssertionError("Cooldown must prevent a provider POST")
+    monkeypatch.setattr(feed.httpx,"AsyncClient",no_client)
+    with pytest.raises(feed.FeedError,match="ProviderRateCooldown"):
+        await feed.recover()
+    assert feed.retry_delay(2)>800
