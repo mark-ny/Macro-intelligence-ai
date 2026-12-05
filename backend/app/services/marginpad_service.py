@@ -143,7 +143,8 @@ async def collect(frame,mode="recent"):
         elif mode=="repair":
             old=await asyncio.to_thread(rows,frame,600)
             from app.services import broker_session_calendar as calendar
-            intervals=calendar.windows(symbol(),now(),"marginpad")
+            try:intervals=calendar.windows(symbol(),now(),"marginpad")
+            except native.FeedError as exc:raise MarginError(str(exc)) from None
             gaps=(calendar.repair_gaps(old,FRAMES[frame]*60,now(),intervals) if intervals is not None else native.gap_candidates(old,frame,now())) if frame in LEARNING else []
             if not gaps:return {"state":"no_short_gap","count":0,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic"}
             a,b=gaps[0];end=b
