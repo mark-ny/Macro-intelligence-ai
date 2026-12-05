@@ -61,8 +61,9 @@ def quality_report(provider,symbol,bars,seconds,as_of):
     stamps.sort()
     delta=timedelta(seconds=seconds)
     schedule=calendar.status(symbol,as_of,provider)
-    intervals=calendar.windows(symbol,as_of,provider)
-    gaps=[(a+delta,b-delta) for a,b in zip(stamps,stamps[1:]) if b-a>delta]
+    try:intervals=calendar.windows(symbol,as_of,provider)
+    except native.FeedError:intervals=None
+    gaps=[(a+delta,b-delta) for a,b in zip(stamps,stamps[1:]) if b-a>delta and (b-a)%delta==timedelta(0)]
     # Only exact reviewed windows permit asserting missing session data.
     confirmed=[(a,b) for a,b in gaps if intervals and calendar.covers(intervals,a,b+delta)]
     return {"provider":provider,"symbol":symbol,"valid_completed_bars":len(stamps),
