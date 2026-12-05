@@ -13,14 +13,16 @@ Frame=Literal["M1","M5","M15","M30","H1","H4","D1","W1","MN1"]
 @router.get("/admin/status",dependencies=[Depends(verify_admin)])
 async def status():
     s=get_settings()
-    from app.services import broker_session_calendar as calendar,provider_continuity as continuity
+    from app.services import broker_session_calendar as calendar,provider_continuity as continuity,terminal_live_service as live
     symbols=feed.symbols()
-    references={}
+    references={};observed=stream.snapshot()["quotes"];sessions={}
+    for symbol in symbols:
+        sessions[symbol]=calendar.observed_status(calendar.status(symbol,feed.now()),observed.get(symbol,{}),"tickerall",feed.now())
     for symbol in symbols:
         try:references[symbol]=await asyncio.to_thread(continuity.gold,symbol)
         except Exception:references[symbol]=continuity.report("tickerall",symbol,None)
     return {"enabled":s.tickerall_enabled,"configured":feed.configured(),"history_enabled":s.tickerall_history_enabled,"stream_enabled":s.tickerall_stream_enabled,
-            "symbols":symbols,"recovery":feed.recovery_status(),"session_calendars":{symbol:calendar.status(symbol,feed.now()) for symbol in symbols},"continuity":references,"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
+            "symbols":symbols,"recovery":feed.recovery_status(),"session_calendars":{symbol:calendar.status(symbol,feed.now()) for symbol in symbols},"continuity":references,"session_evidence":sessions,"rest_references":{symbol:live.rest_snapshot(symbol) for symbol in symbols},"stream":stream.snapshot(),"jobs":await asyncio.to_thread(feed.jobs)}
 
 @router.get("/admin/discover",dependencies=[Depends(verify_admin)])
 async def discover():
@@ -59,6 +61,21 @@ async def refresh():
     return await feed.scheduled()
 
 from pydantic import BaseModel,Field
+
+class CalendarReview(BaseModel):
+    provider:Literal["tickerall","marginpad"]
+    symbol:str=Field(min_length=1,max_length=80)
+    document:str=Field(min_length=2,max_length=128000)
+
+@router.post("/admin/calendar-review",dependencies=[Depends(verify_admin)])
+async def calendar_review(payload:CalendarReview):
+    from app.services import broker_session_calendar as calendar,marginpad_service as mp
+    allowed=feed.symbols() if payload.provider=="tickerall" else [mp.symbol()]
+    if payload.symbol not in allowed:raise HTTPException(422,"Exact configured instrument required")
+    result=calendar.status(payload.symbol,feed.now(),payload.provider,payload.document)
+    if result["mode"]!="operator_reviewed" or not result.get("reviewed_from"):raise HTTPException(422,"Valid explicit review coverage required")
+    return {"state":"validated_format_only","calendar":result,"saved":False,"independently_verified":False}
+
 from app.services import gold_broker_learning as learning,gold_broker_radar as radar,gold_broker_paper as paper,gold_broker_runtime as runtime,gold_broker_account as broker_account
 
 @router.get("/admin/learning",dependencies=[Depends(verify_admin)])

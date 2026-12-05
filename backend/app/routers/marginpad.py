@@ -10,7 +10,10 @@ Mode=Literal["recent","backfill","repair"]
 
 @router.get("/admin/status",dependencies=[Depends(verify_admin)])
 async def status():
-    return await asyncio.to_thread(mp.status)
+    from app.services import broker_session_calendar as calendar,terminal_live_service as live
+    result=await asyncio.to_thread(mp.status)
+    if mp.enabled():result["session_evidence"]=calendar.observed_status(result.get("session_calendar",{}),live.snapshot("nasdaq","M15",activate=False)["quote"],"marginpad",mp.now())
+    return result
 @router.get("/admin/candles",dependencies=[Depends(verify_admin)])
 async def candles(frame:Frame="M15"):
     from app.services import terminal_live_service as live

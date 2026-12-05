@@ -14,6 +14,12 @@ LAST={"gold":{},"nasdaq":{}}
 STATUS={"gold":{"state":"idle"},"nasdaq":{"state":"idle"}}
 NQ_FORMING=FormingCandles()
 NQ_QUOTE={"state":"idle","price":None}
+GOLD_REST={}
+def rest_snapshot(symbol):
+    q=GOLD_REST.get(symbol)
+    if not q:return None
+    if gold.now()-gold.parse(q["received_at"])>timedelta(seconds=120):return None
+    return q
 TASKS=[]
 def touch(provider,frame):
     frames=gold.FRAMES if provider=="gold" else nq.FRAMES
@@ -57,10 +63,22 @@ async def loop(provider):
         try:
             t=time.monotonic()
             active=any(t-seen<=100 for seen in DEMAND[provider].values())
+            if provider=="gold" and active and gold.configured() and t-quote_at>=60:
+                quote_at=t
+                symbol=get_settings().tickerall_gold_symbol.strip()
+                observed=stream.snapshot()["quotes"].get(symbol,{})
+                if observed.get("fresh"):
+                    GOLD_REST.pop(symbol,None)
+                elif symbol and not gold.retry_remaining() and not gold.read_retry_remaining():
+                    from app.services import provider_continuity as continuity
+                    try:
+                        GOLD_REST[symbol]=await asyncio.wait_for(continuity.gold_rest(symbol),timeout=15)
+                    except asyncio.CancelledError:raise
+                    except Exception:GOLD_REST.pop(symbol,None)
             if provider=="nasdaq" and nq.enabled() and active:
                 interval=120 if NQ_QUOTE.get("state") in ("market_closed","unavailable","aged") else 15
                 if t-quote_at>=interval:
-                    quote_at=t;NQ_QUOTE=await nq.quote()
+                    quote_at=t;NQ_QUOTE={**await nq.quote(),"checked_at":nq.now().isoformat()}
                     if NQ_QUOTE.get("state")=="recent":
                         NQ_FORMING.ingest(nq.symbol(),gold.parse(NQ_QUOTE["as_of"]),float(NQ_QUOTE["price"]),nq.now())
                     else:NQ_FORMING.clear()
@@ -82,4 +100,4 @@ async def stop():
     if TASKS:await asyncio.gather(*TASKS,return_exceptions=True)
     TASKS.clear()
     for p in DEMAND:DEMAND[p].clear();LAST[p].clear()
-    NQ_FORMING.clear()
+    GOLD_REST.clear();NQ_FORMING.clear()
