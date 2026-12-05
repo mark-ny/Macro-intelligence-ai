@@ -73,3 +73,25 @@ def quality_report(provider,symbol,bars,seconds,as_of):
             "observed_gaps":len(gaps),"confirmed_session_gaps":len(confirmed),
             "unclassified_gaps":len(gaps)-len(confirmed),"calendar_state":schedule["state"],
             "independent_feed_verified":False,"can_mix_training_datasets":False}
+
+
+def daily_spot_reference(rows,as_of):
+    """Independent Twelve Data daily spot reference, not equivalent broker bars."""
+    from datetime import date
+    valid=[]
+    for row in rows[:30]:
+        try:
+            day=date.fromisoformat(row["date"]);close=native.finite(row["close"])
+            if day>=as_of.date() or close<=0:continue
+            valid.append((day,close))
+        except (KeyError,ValueError,TypeError,OverflowError,native.FeedError):continue
+    if not valid:return {"state":"unavailable","provider":"twelvedata","instrument":"XAU/USD","display_only":True,"live":False,"executable":False,"can_mix_training_datasets":False}
+    day,close=max(valid)
+    age=(as_of.date()-day).days
+    return {"state":"stale_reference" if age>7 else "daily_reference","provider":"twelvedata","instrument":"XAU/USD","date":day.isoformat(),"close":close,
+            "age_calendar_days":age,"session_alignment_verified":False,"display_only":True,"live":False,"executable":False,"can_mix_training_datasets":False}
+
+def stored_spot_reference(as_of):
+    from app.database import get_supabase
+    rows=get_supabase().table("market_prices").select("date,close").eq("asset","XAUUSD").lt("date",as_of.date().isoformat()).order("date",desc=True).limit(30).execute().data
+    return daily_spot_reference(rows,as_of)
