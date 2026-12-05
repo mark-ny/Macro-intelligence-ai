@@ -16,6 +16,10 @@ SYMBOLS=("NAS100",)  # documented Nasdaq 100 index simulator; never auto-map ali
 LOCK=asyncio.Lock()
 RATE_LOCK=asyncio.Lock()
 HITS=deque()
+COOLDOWN={"until":0.,"diagnostic":None}
+def retry_remaining():
+    from math import ceil
+    return max(0,ceil(COOLDOWN["until"]-time.monotonic()))
 class MarginError(Exception):pass
 def now():return datetime.now(timezone.utc)
 def symbol():
@@ -30,13 +34,19 @@ async def get(path,params=None):
     for attempt in range(2):
         async with RATE_LOCK:
             t=time.monotonic()
+            if retry_remaining():raise MarginError("ProviderRateCooldown")
             while HITS and t-HITS[0]>=60:HITS.popleft()
             if len(HITS)>=max(1,min(30,get_settings().marginpad_requests_per_minute)):raise MarginError("LocalRateLimit")
             HITS.append(t)
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20,connect=5),follow_redirects=False) as client:
                 async with client.stream("GET",BASE+path,params=params,headers={"Accept":"application/json",**({"X-API-Key":get_settings().marginpad_api_key} if path=="/api/bot/v1/markets" and get_settings().marginpad_api_key else {})}) as r:
-                    if r.status_code>=500 and attempt==0:continue
+                    if r.status_code==429:
+                        wait=native.retry_after(r)
+                        COOLDOWN.update(until=max(COOLDOWN["until"],time.monotonic()+wait),diagnostic="HTTPStatus429")
+                        raise MarginError("HTTPStatus429")
+                    if r.status_code>=500 and attempt==0:
+                        await asyncio.sleep(1);continue
                     if r.status_code!=200:
                         # Never log provider error bodies (they may contain private details).
                         code="HTTPStatus"+str(r.status_code)
@@ -58,6 +68,7 @@ async def get(path,params=None):
                     return json.loads(body)
         except httpx.TransportError:
             if attempt:raise MarginError("TransportError") from None
+            await asyncio.sleep(1)
         except (ValueError,UnicodeDecodeError):raise MarginError("InvalidJSON") from None
     raise MarginError("ProviderUnavailable")
 
@@ -182,6 +193,7 @@ async def connection_check():
         "api_key_configured":bool(s.marginpad_api_key),"history_enabled":s.marginpad_history_enabled,
         "derivatives_enabled":s.marginpad_derivatives_enabled,
         "requests_per_minute":max(1,min(30,s.marginpad_requests_per_minute)),
+        "retry_after_seconds":retry_remaining(),"rate_diagnostic":COOLDOWN["diagnostic"] if retry_remaining() else None,
         "tickerall_nasdaq_enabled":s.tickerall_nasdaq_research_enabled,
         "legacy_qqq_alerts_enabled":s.nasdaq_validated_alerts_enabled,
         "catalogue":"not_configured","quote":{"state":"disabled","price":None}}
