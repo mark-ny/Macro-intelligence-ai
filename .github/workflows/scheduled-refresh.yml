@@ -95,10 +95,12 @@ jobs:
           if sys.argv[1] == "broker-data":
               recovery=data.get("recovery",{})
               import re
-              for key in ("state","last_error","retry_after_seconds","read_retry_after_seconds","failures","credential_configured","enabled"):
+              for key in ("state","last_error","retry_after_seconds","read_retry_after_seconds","failures","credential_configured","session_login_configured","enabled"):
                   value=recovery.get(key)
                   if isinstance(value,(int,bool)) or isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}",value):
                       print(f"broker_recovery_{key}: {value}")
+              if recovery.get("state")=="operator_action_required":
+                  print("::error::TickerAll broker session requires operator action; other refresh modules will continue. Check admin diagnostics and exact demo credentials.")
           if sys.argv[1] == "telegram/assistant-connection":
               print("assistant_enabled:",data.get("assistant_enabled") is True)
               if data.get("state") in ("registered","registration_required","private_destination_or_secret_required","different_webhook","webhook_check_failed","webhook_check_unavailable","registration_failed","registration_unconfirmed"):
