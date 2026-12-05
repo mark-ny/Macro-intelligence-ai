@@ -46,7 +46,8 @@ def record(stats,kind,event):
         b=bins.setdefault(str(min(9,int(score*10))),{"n":0,"predicted_sum":0.,"wins":0})
         b["n"]+=1;b["predicted_sum"]+=score;b["wins"]+=int(win)
         cal["bins"]=bins;out["calibration"]=cal
-    return out
+    from app.services import signal_context_evidence as context
+    return context.gold_record(out,event,win,known,pnl,risk)
 
 def evidence(stats,now=None):
     n=stats["outcomes"] if stats else 0
@@ -75,7 +76,8 @@ def evidence(stats,now=None):
     specialist_policy=bool(stats and stats["policy_id"].endswith("-specialist-v1"))
     calibration_ok=not specialist_policy or (cn>=MIN_OUTCOMES and calibration["brier"]<.25)
     passed=bool(fresh and calibration_ok and drift_ok and n>=MIN_OUTCOMES and days>=MIN_DAYS and lower is not None and lower>=TARGET and u/n<=MAX_UNKNOWN and mean_r>0)
-    return {"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
+    from app.services import signal_context_evidence as context
+    return {"regimes":context.report(stats.get("regime_evidence",{}) if stats else {},now or feed.now()),"policy_id":stats["policy_id"] if stats else None,"outcomes":n,"target_wins":w,"unknown":u,
         "observed_win_rate":p,"wilson_lower":max(0,lower) if lower is not None else None,"mean_net_r":mean_r,
         "distinct_days":days,"target":TARGET,"minimum_outcomes":MIN_OUTCOMES,"minimum_days":MIN_DAYS,
         "state":"threshold_met_research_only" if passed else "collecting_evidence" if n<MIN_OUTCOMES or days<MIN_DAYS else "threshold_not_met",
@@ -135,4 +137,7 @@ def qualify_model(candidates,features,state,policy):
     selected=feedback.rank(selected,market_regime,feedback_artifact)
     expert=policy[3] if len(policy)>3 else None
     if expert:selected=specialists.rank(selected,expert)
+    context_gate=result["regimes"].get(market_regime,{}).get("eligible",False)
+    eligible=bool(eligible and context_gate)
+    selected=[{**p,"accuracy_gate":eligible,"regime_gate":result["regimes"].get(market_regime)} for p in selected]
     return selected,{**result,"specialist_model":expert.get("version") if expert else None,"market_regime":market_regime,"feedback_examples":feedback_artifact.get("examples",0) if feedback_artifact else 0,"selected_policy_id":policy_id,"model_state":"agrees" if selected else "abstains","alert_eligible":eligible and bool(selected)}
