@@ -8,7 +8,7 @@ from app.services import tickerall_service as feed
 from app.services import gold_broker_learning as learning,gold_signal_validation as validation
 START=10000.;FEE=.00025;RISK=.005;MAX_NOTIONAL=.1;DAILY_LOSS=.02;GAP=45
 def initial():
-    return {"equity":START,"day":feed.now().date().isoformat(),"day_start_equity":START,"active":None,"last_setup":None,"wins":0,"losses":0,"unknown":0,"loss_reasons":{}}
+    return {"equity":START,"peak_equity":START,"day":feed.now().date().isoformat(),"day_start_equity":START,"active":None,"last_setup":None,"wins":0,"losses":0,"unknown":0,"loss_reasons":{}}
 def key():return {"dataset":feed.dataset(),"symbol":learning.symbol()}
 def table(name):
     k=key()
@@ -70,6 +70,15 @@ def rollback_candidate(state,now):
         return trial
     return None
 
+def risk_fraction(state,candidate):
+    equity=state["equity"];peak=max(equity,state.get("peak_equity",START))
+    if not isfinite(equity) or not isfinite(peak) or equity<=0:return 0.
+    drawdown=1-equity/peak
+    if drawdown>=.10-1e-9:return 0.
+    fraction=RISK*(.5 if drawdown>=.05-1e-9 else 1.)
+    if candidate.get("entry_regime")=="aligned_volatile":fraction*=.5
+    return fraction
+
 def setup_key(p):return sha256((learning.symbol()+"|"+p["confirmed_at"]).encode()).hexdigest()[:40]
 def quote_valid(quote,now):
     try:
@@ -98,6 +107,7 @@ def advance(state,paused,quote,candidate,now):
         if reason:
             if not isfinite(pnl):return s,True,None
             s["equity"]=round(s["equity"]+pnl,6);s["active"]=None
+            s["peak_equity"]=max(s.get("peak_equity",START),s["equity"])
             s["wins"]+=int(pnl>0);s["losses"]+=int(pnl<=0)
             if pnl<=0:s["loss_reasons"][reason]=s["loss_reasons"].get(reason,0)+1
             event={**active,"exit":exit_price,"closed_at":t.isoformat(),"reason":reason,"pnl":round(pnl,6),"execution":"simulation_only"}
@@ -121,12 +131,14 @@ def advance(state,paused,quote,candidate,now):
         from app.services.gold_specialists import context
         before=candidate.get("specialist_context");after=context({**candidate,"net_rr":net_rr})
         if not before or before!=after:return s,paused,None
-    units=min(s["equity"]*RISK/risk,s["equity"]*MAX_NOTIONAL/entry)
+    fraction=risk_fraction(s,candidate)
+    if fraction<=0:return s,True,None
+    units=min(s["equity"]*fraction/risk,s["equity"]*MAX_NOTIONAL/entry)
     if not isfinite(units) or units<=0:return s,paused,None
     t=feed.parse(quote["timestamp"]).isoformat()
     active={"id":sid,"model":candidate["model"],"side":side,"entry":entry,"stop":stop,"target":target,"units":units,"risk_usd":risk*units,
        "opened_at":t,"last_observed_at":t,"mark_price":bid if side==1 else ask,"unrealized_pnl":-(ask-bid)*units-FEE*(bid+ask)*units,
-       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"],"net_rr":net_rr}
+       "execution":"simulation_only","confirmed_at":candidate["confirmed_at"],"net_rr":net_rr,"risk_fraction":fraction}
     policy_id=candidate.get("policy_id")
     if policy_id:
         stats=s.get("validation")
