@@ -123,3 +123,9 @@ async def replay(index:int=Query(95,ge=95,le=2399)):
 async def research_report():
     from app.services import marginpad_research_report as service
     return await asyncio.to_thread(service.report)
+
+
+@router.get("/admin/cme-positioning",dependencies=[Depends(verify_admin)])
+async def cme_positioning():
+    from app.services import cme_positioning as service
+    return await service.report()
