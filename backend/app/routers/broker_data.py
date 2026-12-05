@@ -58,7 +58,23 @@ async def quote_stream(request:Request):
 
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
-    return await feed.scheduled()
+    result=await feed.scheduled()
+    recovery=result.get("recovery",{})
+    if recovery.get("state")=="operator_action_required":
+        # Durable daily dedup; never include credentials or raw upstream text.
+        try:
+            from app.services.telegram_alert_service import configuration,valid_config,deliver
+            from app.services.signal_lifecycle_service import destination_hash
+            enabled,token,chat=configuration()
+            if enabled and valid_config(token,chat):
+                day=feed.now().date().isoformat()
+                key="broker-health:v1:"+feed.dataset()[:12]+":"+day+":"+destination_hash(token,chat)[:16]
+                state,_=await deliver(key,"XAUUSD",{"kind":"broker_health","state":"operator_action_required"},
+                    "Macro Intelligence AI: TickerAll Gold demo reconnection requires attention. Review broker connection diagnostics in the admin terminal. Live Gold signals remain withheld.",token,chat)
+                result["health_notification"]=state
+        except Exception:
+            result["health_notification"]="unconfirmed"
+    return result
 
 from pydantic import BaseModel,Field
 
