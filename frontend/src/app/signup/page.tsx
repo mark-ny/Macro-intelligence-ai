@@ -60,7 +60,7 @@ export default function SignupPage() {
 
   if (sent) {
     return (
-      <div className="mx-auto max-w-sm">
+      <div className="auth-card">
         <h1 className="font-display text-2xl font-medium text-ink">Check your email</h1>
         <p className="mt-3 text-sm text-muted">
           We sent a confirmation link to {email}. Follow it to activate your account, then log in.
@@ -70,8 +70,8 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="font-display text-2xl font-medium text-ink">Sign up</h1>
+    <div className="auth-card">
+      <p className="terminal-kicker mb-2">Join the workspace</p><h1 className="font-display text-3xl font-semibold tracking-tight text-ink">Create account</h1>
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <FormField label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
         <FormField
@@ -86,7 +86,7 @@ export default function SignupPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded bg-gold py-2 text-sm font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="w-full min-h-11 rounded-lg bg-gold py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {loading ? "Creating account…" : "Create account"}
         </button>
