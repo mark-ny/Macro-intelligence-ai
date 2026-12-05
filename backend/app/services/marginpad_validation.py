@@ -10,6 +10,7 @@ from app.services.intraday_learning_service import action,SHAPE
 from app.services.tickerall_service import parse
 from app.services.nasdaq_policy_ledger import outcome,evidence
 from app.services import marginpad_calibration as calibration
+from app.services.continuous_learning_service import digest
 LOCK=asyncio.Lock()
 PREFIX="marginpad-nas100-attempt-v1:"
 def attempts(fields="*"):
@@ -98,8 +99,12 @@ async def refresh():
                 if result is None:return {"state":"pending","asset_errors":{}}
                 await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").update({"forward":result,"evaluated_at":now.isoformat()}).eq("dataset",mp.dataset()).eq("symbol",mp.symbol()).eq("version",version).eq("id",row["id"]).is_("evaluated_at","null").execute())
                 return {"state":"resolved","asset_errors":{}}
-            model=await asyncio.to_thread(lambda:learning.cohorts("artifact").eq("id",version[len(PREFIX):]).limit(1).execute().data)
+            model=await asyncio.to_thread(lambda:learning.cohorts("artifact,historical").eq("id",version[len(PREFIX):]).limit(1).execute().data)
             if not model:return {"state":"model_missing","asset_errors":{}}
+            artifact=model[0]["artifact"];audit=(model[0].get("historical") or {}).get("learning_audit",{})
+            raw=artifact.get("q")
+            if raw is None or audit.get("incumbent_weight_hash")!=digest(raw):
+                return {"state":"model_integrity_failed","asset_errors":{"marginpad_validation":"ModelIntegrityMismatch"}}
             frames=await asyncio.to_thread(learning.load);now=mp.now()
             signal=await asyncio.to_thread(candidate,frames,model[0]["artifact"],now)
             if not signal:return {"state":"no_fresh_model_setup","asset_errors":{}}
