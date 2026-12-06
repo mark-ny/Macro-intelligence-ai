@@ -182,9 +182,16 @@ function replaceConversation(messages:ChatMessage[]){
  publish({messages:messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string").slice(-MAX_STORED_MESSAGES),loading:false,error:null,draft:""},scope==="public");
 }
 
+async function getVoiceReply(userId:string):Promise<string>{
+ initialize();await authReady;
+ const {data:{session}}=await createClient().auth.getSession();applySession(session);
+ if(!session||session.user.id!==userId||scope!=="admin:"+userId)return "";
+ return [...state.messages].reverse().find(m=>m.role==="assistant")?.content??"";
+}
+
 /** Shared browser conversation for the widget and full assistant, with a
  * stable server snapshot for hydration and no effect-driven state updates. */
 export function useChat() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return { ...snapshot, sendMessage, clearConversation, replaceConversation };
+  return { ...snapshot, sendMessage, clearConversation, replaceConversation, getVoiceReply };
 }
