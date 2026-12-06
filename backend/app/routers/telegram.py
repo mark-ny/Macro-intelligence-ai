@@ -73,3 +73,8 @@ async def assistant_status():
 async def assistant_connection():
     from app.services.telegram_management_service import connection_check
     return await connection_check(register_missing=True)
+
+@router.post("/personal/refresh",dependencies=[Depends(verify_refresh_token)])
+async def personal_refresh():
+    from app.services.telegram_research_commands import refresh_personal
+    return await refresh_personal()
