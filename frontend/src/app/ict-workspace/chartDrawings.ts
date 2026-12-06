@@ -93,3 +93,44 @@ export function relocateAnchor(d:Drawing,index:number,point:Point):Drawing|null{
  if(next.kind==="position"&&next.b&&next.c&&(next.a.price===next.b.price||(next.b.price-next.a.price)*(next.c.price-next.a.price)>=0))return null;
  return next;
 }
+
+
+// Hit-test rendered geometry rather than requiring a click exactly on an anchor.
+export function hitDrawing(drawings:Drawing[],point:Pixel,convert:(p:Point)=>Pixel|null,priceY:(price:number)=>number|null,w:number,h:number):number|null{
+ if(point.x<0||point.y<0||point.x>w||point.y>h)return null;
+ const distance=(a:Pixel,b:Pixel)=>{const dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy;const t=len?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/len)):0;return Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy)};
+ let best:number|null=null,bestDistance=Infinity;
+ for(let i=drawings.length-1;i>=0;i--){
+  const d=drawings[i],a=convert(d.a),b=d.b?convert(d.b):null,c=d.c?convert(d.c):null,py=priceY(d.a.price);
+  if(!a&&!(d.kind==="level"&&py!==null))continue;
+  const p=a??{x:0,y:py!};let near=Infinity,inside=false;
+  const line=(u:Pixel,v:Pixel)=>{near=Math.min(near,distance(u,v))};
+  const polygon=(points:Pixel[])=>{let contained=false;for(let j=0,k=points.length-1;j<points.length;k=j++){const u=points[j],v=points[k];line(u,v);if((u.y>point.y)!==(v.y>point.y)&&point.x<(v.x-u.x)*(point.y-u.y)/(v.y-u.y)+u.x)contained=!contained}inside=inside||contained};
+  const box=(u:Pixel,v:Pixel)=>polygon([u,{x:v.x,y:u.y},v,{x:u.x,y:v.y}]);
+  const extend=(u:Pixel,v:Pixel,both:boolean)=>{const dx=v.x-u.x,dy=v.y-u.y;if(Math.abs(dx)<.001){line(both?{x:u.x,y:0}:u,{x:u.x,y:dy>=0?h:0});return}const edge=dx>=0?w:0,left=dx>=0?0:w;line(both?{x:left,y:u.y+(left-u.x)*dy/dx}:u,{x:edge,y:u.y+(edge-u.x)*dy/dx})};
+  switch(d.kind){
+   case "level":case "ray":line({x:d.kind==="level"?0:p.x,y:p.y},{x:w,y:p.y});break;
+   case "cross":line({x:0,y:p.y},{x:w,y:p.y});line({x:p.x,y:0},{x:p.x,y:h});break;
+   case "vertical":line({x:p.x,y:0},{x:p.x,y:h});break;
+   case "text":{const size=d.fontSize??11;box({x:p.x+4,y:p.y-size-5},{x:p.x+4+Math.min(w,Math.max(12,(d.text??"Note").length*size*.68)),y:p.y+3});break}
+   case "trend":case "arrow":if(b)line(p,b);break;
+   case "trendray":case "extended":if(b)extend(p,b,d.kind==="extended");break;
+   case "box":case "measure":case "gannbox":if(b)box(p,b);break;
+   case "ellipse":if(b){const rx=Math.max(.5,Math.abs(p.x-b.x)/2),ry=Math.max(.5,Math.abs(p.y-b.y)/2),q=Math.hypot((point.x-(p.x+b.x)/2)/rx,(point.y-(p.y+b.y)/2)/ry);inside=q<=1;near=Math.min(near,Math.abs(q-1)*Math.min(rx,ry))}break;
+   case "triangle":if(b&&c)polygon([p,b,c]);break;
+   case "channel":if(b&&c&&Math.abs(b.x-p.x)>.001){const s=c.y-p.y-(c.x-p.x)*(b.y-p.y)/(b.x-p.x);polygon([p,b,{x:b.x,y:b.y+s},{x:p.x,y:p.y+s}])}break;
+   case "pitchfork":if(b&&c){const m={x:(b.x+c.x)/2,y:(b.y+c.y)/2},dx=m.x-p.x,dy=m.y-p.y;extend(p,m,false);extend(b,{x:b.x+dx,y:b.y+dy},false);extend(c,{x:c.x+dx,y:c.y+dy},false)}break;
+   case "fib":case "fibext":if(b&&d.b&&(d.kind==="fib"||d.c)){const origin=d.kind==="fib"?d.a.price:d.c!.price;for(const ratio of drawingLevels(d)){const y=priceY(origin+(d.b.price-d.a.price)*ratio);if(y!==null)line({x:Math.min(p.x,b.x),y},{x:w,y})}}break;
+   case "fibfan":case "gannfan":if(b&&d.b)for(const ratio of drawingLevels(d)){const y=priceY(d.a.price+(d.b.price-d.a.price)*ratio);if(y!==null)extend(p,{x:b.x,y},false)}break;
+   case "fibchannel":if(b&&c&&d.b&&d.c&&Math.abs(b.x-p.x)>.001){const s=d.c.price-d.a.price-(c.x-p.x)*(d.b.price-d.a.price)/(b.x-p.x);for(const ratio of drawingLevels(d)){const y1=priceY(d.a.price+s*ratio),y2=priceY(d.b.price+s*ratio);if(y1!==null&&y2!==null)line({x:p.x,y:y1},{x:b.x,y:y2})}}break;
+   case "fibtime":if(b)for(const ratio of [0,1,2,3,5,8,13,21]){const x=p.x+(b.x-p.x)*ratio;line({x,y:0},{x,y:h})}break;
+   case "waveabc":case "waveimpulse":{const points=anchors(d).map(convert);for(let j=1;j<points.length;j++){const u=points[j-1],v=points[j];if(u&&v)line(u,v)}break}
+   case "position":if(b&&c){const left=Math.min(p.x,b.x,c.x),right=Math.max(p.x+60,b.x,c.x);box({x:left,y:p.y},{x:right,y:b.y});box({x:left,y:p.y},{x:right,y:c.y})}break;
+  }
+  for(const anchor of anchors(d)){const q=convert(anchor);if(q)near=Math.min(near,Math.hypot(q.x-point.x,q.y-point.y))}
+  // Prefer the closest stroke, then the topmost filled shape.
+  const tolerance=Math.max(8,(d.width??2)/2+5),score=near<=tolerance?near:inside?100:Infinity;
+  if(score<bestDistance){bestDistance=score;best=i}
+ }
+ return best;
+}
