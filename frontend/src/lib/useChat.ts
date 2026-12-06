@@ -18,6 +18,7 @@ interface ChatState {
   messages: ChatMessage[];
   loading: boolean;
   error: string | null;
+  draft?:string;
 }
 
 const initial: ChatState = { messages: [], loading: false, error: null };
@@ -30,7 +31,7 @@ function applySession(session:Session|null){
  const next=session?(session.user.app_metadata?.macro_admin===true?"admin:":"account:")+session.user.id:"public";
  if(next===scope)return;
  scope=next;requestId++;activeRequest?.abort();activeRequest=null;
- publish({messages:next==="public"?readMessages():[],loading:false,error:null});
+ publish({messages:next==="public"?readMessages():[],loading:false,error:null,draft:""});
 }
 
 let activeRequest: AbortController | null = null;
@@ -84,7 +85,7 @@ function getServerSnapshot() {
   return initial;
 }
 
-async function sendMessage(text: string,mode:"quick"|"research"="research") {
+async function sendMessage(text: string,mode:"quick"|"research"="research",stream=false) {
   initialize();
   await authReady;
   const trimmed = text.trim();
@@ -102,13 +103,13 @@ async function sendMessage(text: string,mode:"quick"|"research"="research") {
   activeRequest = controller;
   const userMessage: ChatMessage = { role: "user", content: trimmed };
   const next = [...state.messages, userMessage].slice(-MAX_STORED_MESSAGES);
-  publish({ messages: next, loading: true, error: null }, true);
+  publish({ messages: next, loading: true, error: null,draft:"" }, true);
   try {
     const history = next.slice(-MAX_HISTORY_MESSAGES);
     while (history.length > 1 && history.reduce((sum, m) => sum + m.content.length, 0) > 24000) {
       history.shift();
     }
-    const res = await fetch(`${BASE_URL}/api/chat/${privateMode?"admin/":""}message`, {
+    const res = await fetch(`${BASE_URL}/api/chat/${privateMode?"admin/":""}${stream?"stream":"message"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json",...(privateMode&&session?{Authorization:"Bearer "+session.access_token}:{}) },
       signal: controller.signal,
@@ -123,6 +124,28 @@ async function sendMessage(text: string,mode:"quick"|"research"="research") {
       publish({ error: "The assistant hit a problem. Try again in a moment." });
       return;
     }
+    if(stream){
+      if(!res.body)throw Error("Streaming response unavailable");
+      const reader=res.body.getReader(),decoder=new TextDecoder();let buffer="",draft="",complete=false,truncated=false;
+      try{
+        while(!complete){
+          const {value,done}=await reader.read();if(id!==requestId)return;
+          if(done)break;
+          buffer+=decoder.decode(value,{stream:true});if(buffer.length>100000)throw Error("Stream event too large");
+          let cut=buffer.indexOf("\n");
+          while(cut>=0){const line=buffer.slice(0,cut);buffer=buffer.slice(cut+1);cut=buffer.indexOf("\n");
+            if(!line.trim())continue;const event=JSON.parse(line);
+            if(event.type==="reset"){draft="";publish({draft:""})}
+            else if(event.type==="delta"&&typeof event.text==="string"){draft+=event.text;if(draft.length>12000)throw Error("Response too large");publish({draft})}
+            else if(event.type==="error"){publish({error:String(event.text??"Streaming unavailable"),draft:""});return}
+            else if(event.type==="done"){complete=true;truncated=event.truncated===true;break}
+          }
+        }
+        if(!complete||!draft.trim())throw Error("Incomplete streamed response");
+        if(id===requestId)publish({messages:[...state.messages,{role:"assistant" as const,content:draft+(truncated?"\n\n[Response reached its output limit.]":"")}].slice(-MAX_STORED_MESSAGES),draft:""},true);
+      }finally{await reader.cancel().catch(()=>{})}
+      return;
+    }
     const data: unknown = await res.json();
     if (id !== requestId) return;
     if (typeof data !== "object" || data === null || !("reply" in data) || typeof data.reply !== "string") {
@@ -135,7 +158,7 @@ async function sendMessage(text: string,mode:"quick"|"research"="research") {
   } finally {
     if (id === requestId) {
       activeRequest = null;
-      publish({ loading: false });
+      publish({ loading: false,draft:"" });
     }
   }
 }
@@ -145,12 +168,12 @@ function clearConversation() {
   requestId++;
   activeRequest?.abort();
   activeRequest = null;
-  publish({ messages: [], loading: false, error: null }, true);
+  publish({ messages: [], loading: false, error: null,draft:"" }, true);
 }
 
 function replaceConversation(messages:ChatMessage[]){
  initialize();requestId++;activeRequest?.abort();activeRequest=null;
- publish({messages:messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string").slice(-MAX_STORED_MESSAGES),loading:false,error:null},scope==="public");
+ publish({messages:messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string").slice(-MAX_STORED_MESSAGES),loading:false,error:null,draft:""},scope==="public");
 }
 
 /** Shared browser conversation for the widget and full assistant, with a

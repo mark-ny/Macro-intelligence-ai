@@ -208,6 +208,12 @@ def simulate(bars,events,rule,start,end):
             if hit_stop:exit_=min(x["open"],stop) if side==1 else max(x["open"],stop);reason="stop";break
             if hit_target:exit_=target;reason="target";break
             if j==i+12:exit_=x["close"]
+            # Optional research-only trailing variant: update AFTER this candle,
+            # effective on next bar, never infer intrabar touch sequence.
+            if rule.get("trailing_research") is True and side*(x["close"]-entry)>=risk:
+                prior=bars[max(i+1,j-2):j+1]
+                proposed=min(z["low"] for z in prior) if side==1 else max(z["high"] for z in prior)
+                if side*(proposed-stop)>0 and side*(x["close"]-proposed)>0 and side*(target-proposed)>0:stop=proposed
         if entry is not None and exit_ is not None:pnl.append(side*(exit_/entry-1)*100-entrycost-cost(bars[last]))
         reasons[reason]=reasons.get(reason,0)+1;i=max(i+1,last+1)
     return {"trades":len(pnl),"net_sum_pct":round(sum(pnl),6),"mean_net_pct":round(mean(pnl),6) if pnl else None,"unresolved":unresolved,"loss_and_exit_reasons":reasons}

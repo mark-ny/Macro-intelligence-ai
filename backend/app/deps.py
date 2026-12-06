@@ -21,7 +21,7 @@ async def verify_refresh_token(x_refresh_token: str = Header(default="")) -> Non
         raise HTTPException(status_code=401, detail="Missing or invalid X-Refresh-Token header")
 
 
-async def verify_admin(authorization: str = Header(default="")) -> None:
+async def verify_admin(authorization: str = Header(default="")) -> str:
     """Validate a Supabase access token with Auth, then check server-managed app metadata."""
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token or len(token)>8192:
@@ -32,3 +32,5 @@ async def verify_admin(authorization: str = Header(default="")) -> None:
         raise HTTPException(401,"Invalid administrator session") from None
     if not user or (user.app_metadata or {}).get("macro_admin") is not True:
         raise HTTPException(403,"Administrator access required")
+
+    return str(user.id)

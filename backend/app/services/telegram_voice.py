@@ -1,0 +1,77 @@
+"""Opt-in voice, fixed hosts and zero-priced model IDs; no local audio persistence."""
+import asyncio,base64,re
+import httpx
+from app.config import get_settings
+from app.services import chat_service,telegram_research_state as store
+from app.services.signal_lifecycle_service import destination_hash
+from app.services.telegram_alert_service import telegram_send
+
+STT="fish-audio/transcribe-2-pro:free"
+TTS="fish-audio/s2.1-pro-free:free"
+MAX_AUDIO=1000000
+API="https://openrouter.ai/api/v1"
+
+async def bounded(client,url,maximum,**kwargs):
+    async with client.stream("GET",url,**kwargs) as res:
+        if res.status_code!=200:raise ValueError("Audio download unavailable")
+        out=bytearray()
+        async for chunk in res.aiter_bytes():
+            out.extend(chunk)
+            if len(out)>maximum:raise ValueError("Audio exceeds size limit")
+        return bytes(out)
+
+def valid_voice(v):
+    return isinstance(v,dict) and type(v.get("duration")) is int and 1<=v["duration"]<=45 and type(v.get("file_size")) is int and 1<=v["file_size"]<=MAX_AUDIO and isinstance(v.get("file_id"),str) and 1<=len(v["file_id"])<=512 and v.get("mime_type") in ("audio/ogg","audio/opus")
+
+async def transcribe(token,v):
+    if not valid_voice(v):raise ValueError("Send an Ogg/Opus voice note up to 45 seconds and 1 MB.")
+    s=get_settings()
+    if not s.openrouter_api_key.strip():raise chat_service.ChatNotConfigured()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=5),follow_redirects=False) as client:
+        res=await client.post("https://api.telegram.org/bot"+token+"/getFile",json={"file_id":v["file_id"]})
+        if res.status_code!=200:raise ValueError("Voice file unavailable")
+        data=res.json();path=(data.get("result") or {}).get("file_path")
+        if data.get("ok") is not True or not isinstance(path,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+",path) or ".." in path:raise ValueError("Voice file unavailable")
+        audio=await bounded(client,"https://api.telegram.org/file/bot"+token+"/"+path,MAX_AUDIO)
+        if not audio.startswith(b"OggS"):raise ValueError("Unsupported audio")
+        await asyncio.to_thread(chat_service._reserve_request,s)
+        res=await client.post(API+"/audio/transcriptions",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":STT,"input_audio":{"data":base64.b64encode(audio).decode("ascii"),"format":"ogg"},"response_format":"json"})
+        if res.status_code==429:raise chat_service.ChatRateLimited()
+        if res.status_code!=200:raise ValueError("Free transcription provider unavailable")
+        text=res.json().get("text")
+        if not isinstance(text,str) or not 1<=len(text.strip())<=2000:raise ValueError("Transcription unavailable or too long")
+        return text.strip()
+
+async def speak(token,chat,text):
+    s=get_settings();voice=s.telegram_tts_voice.strip()
+    if not voice or len(voice)>128:return False
+    await asyncio.to_thread(chat_service._reserve_request,s)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=5),follow_redirects=False) as client:
+        async with client.stream("POST",API+"/audio/speech",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":TTS,"voice":voice,"input":text[:1000],"response_format":"mp3"}) as res:
+            if res.status_code!=200:return False
+            data=bytearray()
+            async for chunk in res.aiter_bytes():
+                data.extend(chunk)
+                if len(data)>MAX_AUDIO:return False
+        if not data or not (data[:3]==b"ID3" or len(data)>2 and data[0]==255 and data[1]&224==224):return False
+        res=await client.post("https://api.telegram.org/bot"+token+"/sendVoice",data={"chat_id":chat,"caption":"AI-generated spoken summary; full text above."},files={"voice":("research.mp3",bytes(data),"audio/mpeg")})
+        return res.status_code==200 and res.json().get("ok") is True
+
+async def accept(uid,token,chat,voice,background):
+    from app.services import telegram_assistant_service as assistant
+    scope=destination_hash(token,chat);key="voice:"+scope[:16]+":"+str(uid)
+    if not await asyncio.to_thread(assistant.claim,key):return
+    async def run():
+        try:
+            _,state=await asyncio.to_thread(store.load,scope)
+            if not get_settings().telegram_voice_enabled or not state.get("voice"):
+                raise ValueError("Voice is disabled. /voice on consents to sending voice recordings to the free OpenRouter transcription provider; server activation is also required.")
+            text=await transcribe(token,voice)
+        except Exception as exc:
+            body="Voice transcription unavailable. Enable /voice on and server activation, then send an Ogg/Opus note up to 45 seconds and 1 MB, or ask in text."
+            status,error,mid=await telegram_send(token,chat,body)
+            await asyncio.to_thread(assistant.finish,key,status,error,mid);return
+        # Transcripts are questions only, never interpreted as mutation commands.
+        await assistant.answer(key,token,chat,"Voice transcript (may contain recognition errors): "+text,spoken=True)
+    if background is not None:background.add_task(run)
+    else:await run()

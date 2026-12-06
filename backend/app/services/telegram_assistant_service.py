@@ -12,6 +12,7 @@ HITS=deque()
 HISTORY=[]
 SCOPE=None
 LAST=0.
+LAST_LINKED=None
 def claim(key):
     return bool(get_supabase().table("telegram_alert_deliveries").upsert(
         {"alert_key":key,"asset":"TEST","payload":{"kind":"assistant_reply"},"status":"sending"},
@@ -26,8 +27,9 @@ def briefing(text):
     s=text.strip().replace("\r\n","\n")
     return "MACRO INTELLIGENCE AI\nResearch assistant\n────────────────────\n\n"+s[:3800]
 
-async def answer(key,token,chat,question):
-    global SCOPE,LAST
+async def answer(key,token,chat,question,spoken=False):
+    global SCOPE,LAST,LAST_LINKED
+    spoken_reply=None
     if LOCK.locked():
         body=briefing("An analysis is in progress. Please send your question again after the current response.")
     else:
@@ -40,6 +42,18 @@ async def answer(key,token,chat,question):
                     _,saved=await asyncio.to_thread(store.load,scope)
                     if saved["memory"]:HISTORY.extend(saved["history"][-12:])
                 except Exception:pass
+            # Refresh linked history on each turn; use revision guard for writes.
+            linked_revision=None;linked_user=None
+            try:
+                from app.services import telegram_research_state as store
+                revision,saved=await asyncio.to_thread(store.load,scope)
+                if saved.get("linked_user"):
+                    linked_user=saved["linked_user"];linked_revision=revision
+                    HISTORY[:]=saved["history"][-12:] if saved["memory"] else []
+                elif LAST_LINKED is not None:HISTORY.clear()
+                LAST_LINKED=linked_user
+            except Exception:
+                if LAST_LINKED is not None:HISTORY.clear()
             LAST=t
             if question=="/clear":
                 HISTORY.clear()
@@ -58,10 +72,14 @@ async def answer(key,token,chat,question):
                     try:
                         reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-10:],message],private=True),timeout=55)
                         body=briefing(reply)
+                        spoken_reply=reply
                         HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
                         try:
                             from app.services import telegram_research_state as store
-                            await asyncio.to_thread(store.persist_history,scope,HISTORY)
+                            if linked_user:
+                                from app.services import assistant_link
+                                if not await asyncio.to_thread(assistant_link.publish,linked_user,linked_revision,[{"role":m["role"],"content":m["content"][:2000]} for m in HISTORY[-12:]]):body+="\n\nShared history changed during this reply; reload the shared thread."
+                            else:await asyncio.to_thread(store.persist_history,scope,HISTORY)
                         except Exception:pass
                     except chat_service.ChatNotConfigured:body=briefing("Assistant unavailable. The server AI configuration needs attention.")
                     except chat_service.ChatRateLimited:body=briefing("Assistant quota reached. Existing market reports remain available through /status and /signals.")
@@ -69,6 +87,11 @@ async def answer(key,token,chat,question):
                     except Exception:body=briefing("Analysis temporarily unavailable. No current market conclusions can be verified.")
     status,error,mid=await telegram_send(token,chat,body)
     await asyncio.to_thread(finish,key,status,error,mid)
+    if spoken and spoken_reply and status=="sent":
+        try:
+            from app.services import telegram_voice
+            await telegram_voice.speak(token,chat,spoken_reply)
+        except Exception:pass
 
 async def accept(update_id,token,chat,question,background=None):
     if not isinstance(question,str) or not 1<=len(question.strip())<=2000:return

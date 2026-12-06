@@ -115,3 +115,66 @@ async def quota():
         recent=sum(datetime.fromisoformat(x["requested_at"].replace("Z","+00:00"))>now-timedelta(minutes=1) for x in rows)
         return {"reserved_last_24h":len(rows),"limit_24h":max(0,min(50,s.openrouter_requests_per_day)),"reserved_last_minute":recent,"limit_minute":max(0,min(20,s.openrouter_requests_per_minute)),"checked_at":now.isoformat(),"methodology":"Shared internal request reservations, not OpenRouter's remaining provider quota."}
     return await asyncio.to_thread(read)
+
+
+class SharedHistory(BaseModel):
+    revision:int=Field(ge=0)
+    messages:list[ChatMessage]=Field(max_length=12)
+
+@router.post("/admin/telegram-link")
+async def link_issue(user:str=Depends(verify_admin)):
+    from app.services import assistant_link
+    from fastapi.responses import JSONResponse
+    import asyncio
+    try:return JSONResponse({"code":await asyncio.to_thread(assistant_link.issue,user),"expires_seconds":300},headers={"Cache-Control":"no-store"})
+    except ValueError:raise HTTPException(409,"Private destination unavailable or already linked") from None
+
+@router.get("/admin/telegram-link")
+async def link_status(user:str=Depends(verify_admin)):
+    from app.services import assistant_link
+    from fastapi.responses import JSONResponse
+    import asyncio
+    try:return JSONResponse(await asyncio.to_thread(assistant_link.status,user),headers={"Cache-Control":"no-store"})
+    except ValueError:raise HTTPException(409,"Private destination unavailable") from None
+
+@router.delete("/admin/telegram-link")
+async def link_delete(user:str=Depends(verify_admin)):
+    from app.services import assistant_link
+    import asyncio
+    try:await asyncio.to_thread(assistant_link.unlink,user)
+    except ValueError:raise HTTPException(409,"Private destination unavailable") from None
+    return {"linked":False}
+
+@router.put("/admin/telegram-link/history")
+async def link_history(request:SharedHistory,user:str=Depends(verify_admin)):
+    from app.services import assistant_link
+    import asyncio
+    try:
+        ok=await asyncio.to_thread(assistant_link.publish,user,request.revision,[{"role":m.role,"content":m.content} for m in request.messages])
+        if not ok:raise HTTPException(409,"Shared history changed; reload before saving")
+    except PermissionError:raise HTTPException(403,"Linked account and enabled memory required") from None
+    except ValueError:raise HTTPException(400,"Invalid shared history") from None
+    return {"saved":True}
+
+
+def stream_response(request:ChatRequest,http_request:Request,private:bool):
+    import json,asyncio
+    from fastapi.responses import StreamingResponse
+    _check_rate_limit(http_request.client.host if http_request.client else "unknown")
+    if sum(len(m.content) for m in request.messages)>24000:raise HTTPException(413,"Conversation is too large.")
+    async def generate():
+        try:
+            async with asyncio.timeout(100):
+                async for event in chat_service.stream_chat([{"role":m.role,"content":m.content} for m in request.messages],private=private,mode=request.mode):
+                    yield json.dumps(event,ensure_ascii=False)+"\n"
+        except chat_service.ChatRateLimited:yield '{"type":"error","text":"Shared AI quota reached."}\n'
+        except Exception:yield '{"type":"error","text":"Streaming unavailable or interrupted. Retry in standard mode."}\n'
+    return StreamingResponse(generate(),media_type="application/x-ndjson",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+@router.post("/stream")
+async def public_stream(request:ChatRequest,http_request:Request):
+    return stream_response(request,http_request,False)
+
+@router.post("/admin/stream",dependencies=[Depends(verify_admin)])
+async def private_stream(request:ChatRequest,http_request:Request):
+    return stream_response(request,http_request,True)
