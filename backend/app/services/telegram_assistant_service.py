@@ -35,9 +35,19 @@ async def answer(key,token,chat,question):
             t=time.monotonic();scope=destination_hash(token,chat)
             if SCOPE!=scope or t-LAST>1800:
                 HISTORY.clear();HITS.clear();SCOPE=scope
+                try:
+                    from app.services import telegram_research_state as store
+                    _,saved=await asyncio.to_thread(store.load,scope)
+                    if saved["memory"]:HISTORY.extend(saved["history"][-12:])
+                except Exception:pass
             LAST=t
             if question=="/clear":
-                HISTORY.clear();body=briefing("Conversation cleared. Your next question starts a new research session.")
+                HISTORY.clear()
+                try:
+                    from app.services import telegram_research_state as store
+                    await asyncio.to_thread(store.clear_history,scope)
+                    body=briefing("Conversation cleared. Your next question starts a new research session.")
+                except Exception:body=briefing("In-memory conversation cleared; persisted memory could not be verified as cleared.")
             else:
                 while HITS and t-HITS[0]>=3600:HITS.popleft()
                 if len(HITS)>=10 or HITS and t-HITS[-1]<15:
@@ -49,6 +59,10 @@ async def answer(key,token,chat,question):
                         reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-10:],message],private=True),timeout=55)
                         body=briefing(reply)
                         HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
+                        try:
+                            from app.services import telegram_research_state as store
+                            await asyncio.to_thread(store.persist_history,scope,HISTORY)
+                        except Exception:pass
                     except chat_service.ChatNotConfigured:body=briefing("Assistant unavailable. The server AI configuration needs attention.")
                     except chat_service.ChatRateLimited:body=briefing("Assistant quota reached. Existing market reports remain available through /status and /signals.")
                     except asyncio.TimeoutError:body=briefing("The analysis exceeded its response deadline. Please ask a narrower question.")
