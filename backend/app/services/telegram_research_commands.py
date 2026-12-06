@@ -22,6 +22,9 @@ async def run(cmd,uid,token,chat):
         if None in assets:raise ValueError("Choose gold or nasdaq.")
         output=[]
         for asset in assets:
+            if name=="/agents":
+                pack=await research.specialist_summary(asset)
+                output.append(pack["source"]+"\nDeterministic specialist views · "+pack["checked_at"]+"\n"+"\n".join(item["role"]+": "+compact(item["assessment"])[:260] for item in pack["specialists"]));continue
             d=await research.desk(asset)
             if name=="/learning":output.append(d["source"]+"\n"+compact({"learning":d["learning"],"validation":d["validation"]}))
             elif name=="/liquidity":output.append(d["source"]+"\n"+compact({"frames":d["frames"],"scenarios":d["scenarios"]}))
