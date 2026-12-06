@@ -1,20 +1,24 @@
 """Private deterministic commands. Call only after webhook destination verification."""
 import asyncio,json
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from app.services import assistant_research as research,telegram_research_state as store
 from app.services.signal_lifecycle_service import destination_hash
 from app.services.telegram_alert_service import deliver,configuration,valid_config
 from app.config import get_settings
 
-COMMANDS={"/menu","/gold","/nasdaq","/chart","/liquidity","/setups","/sessions","/calendar","/alerts","/alert","/unalert","/learning","/risk","/journal","/review","/settings","/watch","/quiet","/briefings","/memory","/forgetjournal"}
+COMMANDS={"/menu","/gold","/nasdaq","/chart","/liquidity","/setups","/sessions","/calendar","/alerts","/alert","/unalert","/learning","/risk","/journal","/review","/settings","/watch","/quiet","/briefings","/memory","/forgetjournal","/manage","/agents","/eventreminders","/marketwatch"}
 MENU={"keyboard":[[{"text":"/gold"},{"text":"/nasdaq"}],[{"text":"/learning"},{"text":"/setups"}],[{"text":"/calendar"},{"text":"/sessions"}],[{"text":"/alerts"},{"text":"/settings"}],[{"text":"/journal"},{"text":"/review"}]],"resize_keyboard":True,"is_persistent":True}
 def compact(value):return json.dumps(value,default=str,ensure_ascii=False,indent=2)[:3000]
-def usage():return ("RESEARCH COMMAND CENTER\n/gold · /nasdaq — multi-timeframe research\n/chart gold — completed OHLC summary\n/liquidity gold — recent range boundaries\n/setups — evidence and objections\n/learning — validation and training\n/sessions — reviewed broker schedules\n/calendar — dated economic events\n/risk EQUITY PERCENT ENTRY STOP MULTIPLIER\n/alerts · /alert gold above 3000 · /unalert ID\n/journal NOTE · /journal · /forgetjournal\n/review — simulated ledger\n/watch gold|nasdaq|both\n/quiet START END (UTC) or /quiet off\n/briefings on|off\n/memory on|off · /clear\n/settings — preferences\n/ask QUESTION — AI analysis")
+def usage():return ("RESEARCH COMMAND CENTER\n/gold · /nasdaq — multi-timeframe research\n/chart gold — completed candle snapshot\n/liquidity gold — recent range boundaries\n/setups — evidence and objections\n/learning — validation and training\n/sessions — reviewed broker schedules\n/calendar — dated economic events\n/risk EQUITY PERCENT ENTRY STOP MULTIPLIER\n/alerts · /alert gold above 3000 · /unalert ID\n/journal NOTE · /journal · /forgetjournal\n/review — simulated ledger\n/manage ENTRY STOP TARGET OBSERVED FRACTION\n/agents gold — evidence desk\n/eventreminders on|off · /marketwatch on|off\n/watch gold|nasdaq|both\n/quiet START END (UTC) or /quiet off\n/briefings on|off\n/memory on|off · /clear\n/settings — preferences\n/ask QUESTION — AI analysis")
 async def run(cmd,uid,token,chat):
     name,_,arg=cmd.partition(" ");arg=arg.strip();scope=destination_hash(token,chat);now=datetime.now(timezone.utc)
     if name=="/menu":return usage()
-    if name in ("/gold","/nasdaq","/chart","/liquidity","/learning","/setups"):
-        assets=[research.asset_name(arg)] if arg else (["XAUUSD"] if name in ("/gold","/chart","/liquidity") else ["NAS100"] if name=="/nasdaq" else list(research.ASSETS))
+    if name=="/manage":
+        try:v=research.management_scenario(*[float(x) for x in arg.split()])
+        except (ValueError,TypeError):raise ValueError("Usage: /manage ENTRY STOP TARGET OBSERVED REMAINING_FRACTION") from None
+        return "Hypothetical partial-exit and break-even analysis\n"+compact(v)
+    if name in ("/gold","/nasdaq","/chart","/liquidity","/learning","/setups","/agents"):
+        assets=[research.asset_name(arg)] if arg else (["XAUUSD"] if name in ("/gold","/chart","/liquidity","/agents") else ["NAS100"] if name=="/nasdaq" else list(research.ASSETS))
         if None in assets:raise ValueError("Choose gold or nasdaq.")
         output=[]
         for asset in assets:
@@ -42,7 +46,7 @@ async def run(cmd,uid,token,chat):
         parts=arg.split()
         if len(parts)!=3:raise ValueError("Usage: /alert gold above 3000")
         ident=await asyncio.to_thread(store.change,scope,lambda s:store.add_alert(s,research.asset_name(parts[0]),parts[1],float(parts[2]),uid,now))
-        return "Price alert "+ident+" armed. Scheduled completed M15 crossings only; delivery may be delayed or missed during gaps."
+        return "Price alert "+ident+" saved. "+("Monitoring enabled." if getattr(get_settings(),"telegram_personal_research_enabled",False) else "Server monitoring disabled until TELEGRAM_PERSONAL_RESEARCH_ENABLED is enabled.")+" Scheduled completed M15 crossings only; delivery may be delayed or missed during gaps."
     if name=="/unalert":
         await asyncio.to_thread(store.change,scope,lambda s:s.update(alerts=[a for a in s["alerts"] if a["id"]!=arg]))
         return "Alert removed if present."
@@ -50,7 +54,7 @@ async def run(cmd,uid,token,chat):
     if name=="/forgetjournal":
         if arg!="confirm":return "Use /forgetjournal confirm to erase Telegram journal notes."
         await asyncio.to_thread(store.change,scope,lambda s:s.update(journal=[]));return "Journal cleared."
-    if name in ("/watch","/quiet","/briefings","/memory"):
+    if name in ("/watch","/quiet","/briefings","/memory","/eventreminders","/marketwatch"):
         def modify(s):
             if name=="/watch":
                 a=research.asset_name(arg)
@@ -65,14 +69,14 @@ async def run(cmd,uid,token,chat):
                     s["quiet"]=[a,b]
             else:
                 if arg not in ("on","off"):raise ValueError("Choose on or off.")
-                s["briefings" if name=="/briefings" else "memory"]=arg=="on"
+                s[{"/briefings":"briefings","/memory":"memory","/eventreminders":"eventreminders","/marketwatch":"marketwatch"}[name]]=arg=="on"
                 if name=="/memory" and arg=="off":s["history"]=[]
         await asyncio.to_thread(store.change,scope,modify)
         return "Preference updated. Quiet hours apply to new personal alerts and briefings, not existing validated-signal deliveries."
     _,s=await asyncio.to_thread(store.load,scope)
     if name=="/alerts":return "Personal alerts\n"+("\n".join(f'{a["id"]} · {a["asset"]} {a["direction"]} {a["level"]} · {a["status"]}' for a in s["alerts"]) or "None.")
     if name=="/journal":return "Self-reported journal (latest 8)\n"+("\n".join(x["at"]+" · "+x["note"] for x in s["journal"][-8:]) or "No notes.")[:3200]
-    return "Preferences (UTC)\n"+compact({k:s[k] for k in ("watchlist","quiet","briefings","memory")})+"\n"+usage()
+    return "Preferences (UTC)\n"+compact({k:s[k] for k in ("watchlist","quiet","briefings","memory","eventreminders","marketwatch")})+"\n"+usage()
 
 async def refresh_personal():
     enabled,token,chat=configuration()
@@ -113,5 +117,26 @@ async def refresh_personal():
                 if status in ("sent","duplicate"):
                     await asyncio.to_thread(store.change,scope,lambda state:state["last_brief"].update({slot:now.date().isoformat()}));sent+=int(status=="sent")
                 else:errors["briefing"]=error or "DeliveryUnconfirmed"
+        if s["eventreminders"]:
+            from app.services import news_service
+            rows=await news_service.get_upcoming_calendar(2)
+            tomorrow=(now.date()+timedelta(days=1)).isoformat()
+            events=[str(x["release_name"])[:100] for x in rows if str(x.get("scheduled_at",""))[:10]==tomorrow and x.get("importance")=="high"][:10]
+            if events:
+                status,error=await deliver("personal-events:"+scope[:16]+":"+tomorrow,"TEST",{"kind":"calendar_date_reminder"},"Upcoming high-importance release dates · "+tomorrow+"\n"+"\n".join(events)+"\nStored calendar has dates only, not verified release times. Verify the official schedule.",token,chat)
+                if status=="sent":sent+=1
+                elif status not in ("duplicate","previous_attempt"):errors["calendar"]=error or "DeliveryUnconfirmed"
+        if s["marketwatch"]:
+            for asset in s["watchlist"]:
+                rows=await asyncio.to_thread(research.native_rows,asset,"M15",30)
+                v=research.frame_view(rows,now,15)
+                if v.get("state")!="recent":continue
+                tags=[k for k in ("close_break_above","close_break_below","upper_sweep_candidate","lower_sweep_candidate") if v.get(k)]
+                if not tags:continue
+                stamp=v["as_of"]
+                key="personal-structure:"+scope[:16]+":"+asset+":"+stamp
+                status,error=await deliver(key,"TEST",{"kind":"structure_observation"},research.LABELS[asset]+"\nCompleted M15 range observation · "+stamp+"\n"+", ".join(k.replace("_"," ") for k in tags)+"\nClose "+str(v["close"])+" · preceding 19-bar bounds "+str(v["window_low"])+" / "+str(v["window_high"])+"\nHeuristic observation, not an independently validated trade signal.",token,chat)
+                if status=="sent":sent+=1
+                elif status not in ("duplicate","previous_attempt"):errors["marketwatch"]=error or "DeliveryUnconfirmed"
         return {"state":"active","sent":sent,"asset_errors":errors}
     except Exception as exc:return {"state":"unavailable","asset_errors":{"personal_research":type(exc).__name__}}
