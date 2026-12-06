@@ -6,13 +6,13 @@ from app.services.signal_lifecycle_service import destination_hash
 from app.services.telegram_alert_service import deliver,configuration,valid_config
 from app.config import get_settings
 
-COMMANDS={"/menu","/gold","/nasdaq","/chart","/liquidity","/setups","/sessions","/calendar","/alerts","/alert","/unalert","/learning","/risk","/journal","/review","/settings","/watch","/quiet","/briefings","/memory","/forgetjournal","/manage","/agents","/eventreminders","/marketwatch","/link","/unlink","/voice","/backtest"}
+COMMANDS={"/menu","/gold","/nasdaq","/chart","/liquidity","/setups","/sessions","/calendar","/alerts","/alert","/unalert","/learning","/risk","/journal","/review","/settings","/watch","/quiet","/briefings","/memory","/forgetjournal","/manage","/agents","/eventreminders","/marketwatch","/link","/unlink","/voice","/backtest","/mentor","/quiz","/mistake","/forgetmentor","/autonomy","/diagnostics"}
 MENU={"inline_keyboard":[[{"text":"Gold","callback_data":"/gold"},{"text":"NAS100","callback_data":"/nasdaq"}],[{"text":"Learning","callback_data":"/learning"},{"text":"Setups","callback_data":"/setups"}],[{"text":"Calendar","callback_data":"/calendar"},{"text":"Sessions","callback_data":"/sessions"}],[{"text":"Alerts","callback_data":"/alerts"},{"text":"Settings","callback_data":"/settings"}],[{"text":"Journal","callback_data":"/journal"},{"text":"Review","callback_data":"/review"}],[{"text":"Analyst desk","callback_data":"/agents"}]]}
 def compact(value):return json.dumps(value,default=str,ensure_ascii=False,indent=2)[:3000]
 def usage():return ("RESEARCH COMMAND CENTER\n/gold · /nasdaq — multi-timeframe research\n/chart gold — completed candle snapshot\n/liquidity gold — recent range boundaries\n/setups — evidence and objections\n/learning — validation and training\n/sessions — reviewed broker schedules\n/calendar — dated economic events\n/risk EQUITY PERCENT ENTRY STOP MULTIPLIER\n/alerts · /alert gold above 3000 · /unalert ID\n/journal NOTE · /journal · /forgetjournal\n/review — simulated ledger\n/manage ENTRY STOP TARGET OBSERVED FRACTION\n/agents gold — evidence desk\n/eventreminders on|off · /marketwatch on|off\n/watch gold|nasdaq|both\n/quiet START END (UTC) or /quiet off\n/briefings on|off\n/memory on|off · /clear\n/settings — preferences\n/ask QUESTION — AI analysis")
 async def run(cmd,uid,token,chat):
     name,_,arg=cmd.partition(" ");arg=arg.strip();scope=destination_hash(token,chat);now=datetime.now(timezone.utc)
-    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history"
+    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history\n/voice on|off · /backtest gold|nasdaq\n/mentor · /quiz A|B · /mistake TAG NOTE · /mentor progress\n/autonomy on|off · /diagnostics on|off"
     if name=="/voice":
         if arg not in ("on","off"):return "Use /voice on to consent to sending voice notes to OpenRouter, or /voice off."
         await asyncio.to_thread(store.change,scope,lambda s:s.update(voice=arg=="on"))
@@ -26,6 +26,19 @@ async def run(cmd,uid,token,chat):
         from app.services import telegram_assistant_service as assistant
         async with assistant.LOCK:assistant.HISTORY.clear()
         return "Account unlinked and shared history cleared."
+    if name in ("/mentor","/quiz","/mistake","/forgetmentor"):
+        from app.services import assistant_mentor as mentor
+        if name=="/quiz":return await asyncio.to_thread(store.change,scope,lambda s:mentor.quiz(s,arg.upper()))
+        if name=="/mistake":return await asyncio.to_thread(store.change,scope,lambda s:mentor.mistake(s,arg,uid))
+        if name=="/forgetmentor":
+            if arg!="confirm":return "Use /forgetmentor confirm to clear mentorship progress and tagged notes."
+            await asyncio.to_thread(store.change,scope,lambda s:s.pop("mentor",None));return "Mentorship data cleared."
+        _,s=await asyncio.to_thread(store.load,scope)
+        return compact(mentor.progress(s)) if arg=="progress" else mentor.lesson(s)
+    if name in ("/autonomy","/diagnostics"):
+        if arg not in ("on","off"):return "Choose on or off."
+        await asyncio.to_thread(store.change,scope,lambda s:s.update({name[1:]:arg=="on"}))
+        return "Preference saved. Requires server personal research enablement. Autonomous analysts also require TELEGRAM_AUTONOMOUS_RESEARCH_ENABLED."
     if name=="/backtest":
         from app.services import assistant_backtest
         asset=research.asset_name(arg or "gold")
