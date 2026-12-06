@@ -97,3 +97,27 @@ def management_scenario(entry,stop,target,observed,remaining_fraction=.5):
     if not all(type(v) in (int,float) and isfinite(v) for v in vals) or min(entry,stop,target,observed)<=0 or not 0<remaining_fraction<1 or (stop-entry)*(target-entry)>=0:raise ValueError("Invalid simulated geometry")
     side=1 if target>entry else -1;r=abs(entry-stop);move=side*(observed-entry)/r;target_r=side*(target-entry)/r
     return {"observed_r":move,"target_r":target_r,"initial_stop_r":-1,"hypothetical_partial_r":(1-remaining_fraction)*move,"remaining_at_break_even_r":(1-remaining_fraction)*move,"remaining_at_initial_stop_r":(1-remaining_fraction)*move-remaining_fraction,"remaining_at_target_r":(1-remaining_fraction)*move+remaining_fraction*target_r,"research_only":True,"limitations":"Arithmetic scenario assuming fills at specified levels; excludes costs, slippage, gaps and execution. No stop is changed."}
+
+
+async def specialist_summary(asset):
+    """One native evidence pack, no extra LLM calls and no proxy/native pooling."""
+    d=await desk(asset);m=d["frames"]["M15"];v=d["validation"]
+    try:paper=await paper_summary(asset)
+    except Exception:paper={"summary":{},"research_only":True}
+    from app.services import research_desk_service as proxy
+    try:
+        row=(await proxy.get_desk("XAUUSD" if asset=="XAUUSD" else "NQ")).get("latest") or {}
+        context={"source":"Separate daily spot Gold or QQQ proxy research, not native confirmation","observation_date":row.get("observation_date"),"bias":(row.get("report") or {}).get("bias")}
+    except Exception:context={"state":"unavailable"}
+    return {"source":d["source"],"checked_at":d["checked_at"],"specialists":[
+      {"role":"Chief strategist","assessment":d["alignment"],"boundary":d["scenarios"]},
+      {"role":"ICT analyst","assessment":m},
+      {"role":"Macro context","assessment":context},
+      {"role":"Quantitative analyst","assessment":v},
+      {"role":"Risk manager","assessment":paper.get("summary",{})},
+      {"role":"Execution research","assessment":"No native execution. Price boundary and simulated fill assumptions only."},
+      {"role":"Learning supervisor","assessment":d["learning"]},
+      {"role":"Devil's advocate","assessment":d["objections"]},
+      {"role":"Data integrity","assessment":{f:{"state":x["state"],"as_of":x.get("as_of")} for f,x in d["frames"].items()}},
+      {"role":"Journal mentor","assessment":"Use self-reported journal notes for reflection, never diagnose behavior from simulated losses alone."}
+    ],"research_only":True,"methodology":"Deterministic specialist views, not separate autonomous AI agents."}
