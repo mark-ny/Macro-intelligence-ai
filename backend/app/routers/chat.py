@@ -155,3 +155,27 @@ async def link_history(request:SharedHistory,user:str=Depends(verify_admin)):
     except PermissionError:raise HTTPException(403,"Linked account and enabled memory required") from None
     except ValueError:raise HTTPException(400,"Invalid shared history") from None
     return {"saved":True}
+
+
+def stream_response(request:ChatRequest,http_request:Request,private:bool):
+    import json,asyncio
+    from fastapi.responses import StreamingResponse
+    _check_rate_limit(http_request.client.host if http_request.client else "unknown")
+    if sum(len(m.content) for m in request.messages)>24000:raise HTTPException(413,"Conversation is too large.")
+    async def generate():
+        try:
+            async with asyncio.timeout(100):
+                async for event in chat_service.stream_chat([{"role":m.role,"content":m.content} for m in request.messages],private=private,mode=request.mode):
+                    if await http_request.is_disconnected():return
+                    yield json.dumps(event,ensure_ascii=False)+"\n"
+        except chat_service.ChatRateLimited:yield '{"type":"error","text":"Shared AI quota reached."}\n'
+        except Exception:yield '{"type":"error","text":"Streaming unavailable or interrupted. Retry in standard mode."}\n'
+    return StreamingResponse(generate(),media_type="application/x-ndjson",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+
+@router.post("/stream")
+async def public_stream(request:ChatRequest,http_request:Request):
+    return stream_response(request,http_request,False)
+
+@router.post("/admin/stream",dependencies=[Depends(verify_admin)])
+async def private_stream(request:ChatRequest,http_request:Request):
+    return stream_response(request,http_request,True)
