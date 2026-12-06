@@ -142,7 +142,7 @@ async function sendMessage(text: string,mode:"quick"|"research"="research",strea
           }
         }
         if(!complete||!draft.trim())throw Error("Incomplete streamed response");
-        if(id===requestId)publish({messages:[...state.messages,{role:"assistant",content:draft+(truncated?"\n\n[Response reached its output limit.]":"")}].slice(-MAX_STORED_MESSAGES),draft:""},true);
+        if(id===requestId)publish({messages:[...state.messages,{role:"assistant" as const,content:draft+(truncated?"\n\n[Response reached its output limit.]":"")}].slice(-MAX_STORED_MESSAGES),draft:""},true);
       }finally{await reader.cancel().catch(()=>{})}
       return;
     }
