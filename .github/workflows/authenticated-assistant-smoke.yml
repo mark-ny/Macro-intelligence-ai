@@ -1,0 +1,46 @@
+name: Authenticated assistant acceptance
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: authenticated-assistant-smoke
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ADMIN_SESSION: ${{ secrets.ASSISTANT_SMOKE_ACCESS_TOKEN }}
+      MEMBER_SESSION: ${{ secrets.ASSISTANT_SMOKE_MEMBER_TOKEN }}
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify authenticated private assistant routes (read only)
+        run: |
+          python - <<'PY'
+          import os, urllib.request, urllib.error, json
+          base="https://macro-intelligence-ai-backend.onrender.com"
+          admin=os.environ["ADMIN_SESSION"]
+          member=os.environ["MEMBER_SESSION"]
+          if not admin or not member:
+              raise SystemExit("Configure short-lived administrator and ordinary-user test session secrets; no authenticated production test was performed.")
+          def check(path, token, expected):
+              req=urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})
+              try:
+                  with urllib.request.urlopen(req,timeout=30) as res:
+                      code=res.status; cache=res.headers.get("Cache-Control",""); data=res.read(65536)
+              except urllib.error.HTTPError as exc:
+                  code=exc.code;cache=exc.headers.get("Cache-Control","");data=exc.read(65536)
+              assert code==expected,(path,code)
+              assert "no-store" in cache
+              if expected==200:
+                  obj=json.loads(data)
+                  assert isinstance(obj,dict)
+              print(path,code,"verified without logging private response")
+          for path in ("/api/chat/admin/quota","/api/chat/admin/research/XAUUSD","/api/chat/admin/research/NAS100","/api/chat/admin/telegram-link"):
+              check(path,admin,200)
+              check(path,member,403)
+          print("Authenticated admin and ordinary-user boundary verified. No AI requests, messages, orders or account mutations were made.")
+          PY
