@@ -27,6 +27,8 @@ jobs:
           cache: "pip"
           cache-dependency-path: backend/requirements.txt
       - run: pip install --require-hashes -r requirements.txt
+      - name: Compile production safety smoke script
+        run: python -m py_compile scripts/production_safety_smoke.py
       - run: pytest -v
 
   frontend-lint-and-build:
