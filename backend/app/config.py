@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     telegram_reports_enabled: bool = False
     telegram_personal_research_enabled: bool = False
+    telegram_voice_enabled: bool = False
+    telegram_tts_voice: str = ""
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
