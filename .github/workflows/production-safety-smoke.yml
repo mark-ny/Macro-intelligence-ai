@@ -41,14 +41,16 @@ jobs:
               except Exception:pass
               time.sleep(10)
           else:raise SystemExit("Expected backend commit not observed")
-          for path in ("/api/broker-data/admin/status","/api/lab/admin/status","/api/telegram/admin/nasdaq-validation","/api/broker-data/admin/connection-check","/api/broker-data/admin/provider-quality","/api/marginpad/admin/cme-positioning"):
+          for path in ("/api/broker-data/admin/status","/api/lab/admin/status","/api/telegram/admin/nasdaq-validation","/api/broker-data/admin/connection-check","/api/broker-data/admin/provider-quality","/api/marginpad/admin/cme-positioning","/api/chat/admin/telegram-link","/api/chat/admin/quota","/api/chat/admin/research/XAUUSD"):
               code,headers,body=fetch(path)
               assert code==401,(path,code)
               assert "no-store" in {k.lower():v for k,v in headers.items()}.get("cache-control","")
-          for path in ("/api/telegram/nasdaq-validation/refresh","/api/broker-data/admin/reconnect","/api/broker-data/admin/validation/rotate","/api/marginpad/validation/refresh"):
+          for path in ("/api/telegram/nasdaq-validation/refresh","/api/broker-data/admin/reconnect","/api/broker-data/admin/validation/rotate","/api/marginpad/validation/refresh","/api/chat/admin/telegram-link"):
               code,headers,body=fetch(path,b"")
               assert code==401,(path,code)
               assert "no-store" in {k.lower():v for k,v in headers.items()}.get("cache-control","") if "/admin/" in path or "/marginpad/" in path else True
+          code,headers,body=fetch("/api/chat/admin/stream",b\'{"messages":[{"role":"user","content":"fixture"}]}\',{"Content-Type":"application/json"})
+          assert code==401
           code,headers,body=fetch("/api/chat/message",b"x"*262145,{"Content-Type":"application/json"})
           assert code==413
           code,headers,body=fetch("/api/chat/message",b'{"messages":[{"role":"redaction-fixture","content":"x"}]}',{"Content-Type":"application/json"})
