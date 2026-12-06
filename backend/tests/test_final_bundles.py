@@ -31,3 +31,52 @@ def test_gold_daily_discrepancy_display_only():
     result=pc.daily_discrepancy([bar],spot,T)
     assert result["state"]=="review_difference" and result["display_only"] and not result["equivalent_feed_verified"]
     assert pc.daily_discrepancy([bar,bar],spot,T)["state"]=="no_unambiguous_completed_date_match"
+
+
+def test_cross_asset_completed_contiguous_overlap():
+    from app.services import cross_asset_confirmation as ca
+    bars=[{"datetime":(T-timedelta(minutes=15*(45-i))).isoformat(),"close":100+i*i*.01} for i in range(45)]
+    result=ca.compare(bars,bars,T)
+    assert result["matched_intervals"]==44 and abs(result["pearson_return_correlation"]-1)<1e-10
+    assert result["automatic_signal_confirmation"] is False
+    assert ca.compare(bars,bars[:5],T)["state"]=="insufficient_overlap"
+
+def test_entry_delay_invalidates_pre_entry_touch():
+    from app.services import gold_broker_learning as engine
+    rule={**engine.GRID[0],"entry_delay_bars":1}
+    bars=[{"datetime":(T+timedelta(minutes=15*i)).isoformat(),"open":100,"high":100.2,"low":99.8,"close":100,"spread":None} for i in range(20)]
+    bars[1]["low"]=90
+    p={"model":rule["model"],"side":1,"entry":100,"stop":98,"target":120}
+    out=engine.simulate(bars,{0:[p]},rule,0,len(bars))
+    assert out["trades"]==0 and out["loss_and_exit_reasons"]["pre_entry_invalidation"]==1
+
+def test_durable_lease_survives_new_client_and_blocks_stale_finalizer(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import durable_broker_recovery as durable
+    stored=[]
+    class Query:
+        def __init__(self,kind,values=None):self.kind=kind;self.values=values;self.filters={}
+        def eq(self,k,v):self.filters[k]=v;return self
+        def limit(self,_):return self
+        def execute(self):
+            rows=[r for r in stored if all(r.get(k)==v for k,v in self.filters.items())]
+            if self.kind=="select":return SimpleNamespace(data=[dict(r) for r in rows])
+            if self.kind=="insert":
+                if stored:return SimpleNamespace(data=[])
+                stored.append(dict(self.values));return SimpleNamespace(data=[dict(stored[0])])
+            for row in rows:row.update(self.values)
+            return SimpleNamespace(data=[dict(r) for r in rows])
+    class Table:
+        def select(self,_):return Query("select")
+        def upsert(self,values,**_):return Query("insert",values)
+        def update(self,values):return Query("update",values)
+    monkeypatch.setattr(durable,"identity",lambda:("d","gold"))
+    monkeypatch.setattr(durable,"get_supabase",lambda:SimpleNamespace(table=lambda _:Table()))
+    first=durable.claim(T);assert first["claimed"]
+    assert durable.claim(T+timedelta(seconds=1))["claimed"] is False
+    durable.finish(first["token"],"operator_action_required",3600,T)
+    assert durable.claim(T+timedelta(minutes=10))["claimed"] is False
+    second=durable.claim(T+timedelta(hours=2));assert second["claimed"]
+    import pytest
+    with pytest.raises(durable.feed.FeedError,match="RecoveryLeaseLost"):
+        durable.finish(first["token"],"connected",0,T+timedelta(hours=2))
