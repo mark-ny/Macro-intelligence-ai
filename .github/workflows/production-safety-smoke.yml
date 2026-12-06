@@ -51,6 +51,10 @@ jobs:
               assert "no-store" in {k.lower():v for k,v in headers.items()}.get("cache-control","") if "/admin/" in path or "/marginpad/" in path else True
           code,headers,body=fetch("/api/chat/admin/stream",b\'{"messages":[{"role":"user","content":"fixture"}]}\',{"Content-Type":"application/json"})
           assert code==401
+          for path,body,mime in (("/api/chat/admin/voice/transcribe",b"OggS","audio/ogg"),("/api/chat/admin/voice/speak",b\'{"text":"fixture"}\',"application/json")):
+              code,headers,_=fetch(path,body,{"Content-Type":mime})
+              assert code==401,(path,code)
+              assert "no-store" in {k.lower():v for k,v in headers.items()}.get("cache-control","")
           code,headers,body=fetch("/api/chat/message",b"x"*262145,{"Content-Type":"application/json"})
           assert code==413
           code,headers,body=fetch("/api/chat/message",b'{"messages":[{"role":"redaction-fixture","content":"x"}]}',{"Content-Type":"application/json"})
