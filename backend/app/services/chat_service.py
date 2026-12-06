@@ -59,6 +59,7 @@ PRIVATE_TOOLS += [
  {"name":"get_virtual_trade_review","description":"Read-only bounded virtual portfolio and latest journal outcome review; no actual positions or orders.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}},
  {"name":"get_hypothetical_risk","description":"Arithmetic only; use user-specified positive equity, percentage, entry, stop and currency per price unit multiplier, never assume lot specification.","parameters":{"type":"object","properties":{k:{"type":"number"} for k in ("equity","risk_pct","entry","stop","multiplier")},"required":["equity","risk_pct","entry","stop","multiplier"]}},
 ]
+PRIVATE_TOOLS.append({"name":"compare_native_strategies","description":"Bounded historical native strategy and causal trailing-stop comparison, no prospective validation or automatic promotion.","parameters":{"type":"object","properties":{"asset":{"type":"string","enum":["XAUUSD","NQ"]}},"required":["asset"]}})
 PRIVATE_NAMES={item["name"] for item in PRIVATE_TOOLS}
 
 async def native_terminal(asset):
@@ -321,6 +322,9 @@ async def _tool_result(name: str, arguments: str, private: bool=False) -> str:
             elif name=="get_hypothetical_risk":result=research.risk(**args)
             elif name=="get_virtual_trade_review":result=await research.paper_summary("NAS100" if args["asset"]=="NQ" else args["asset"])
             elif name=="get_native_research_desk":result=await research.desk("NAS100" if args["asset"]=="NQ" else args["asset"])
+            elif name=="compare_native_strategies":
+                from app.services import assistant_backtest
+                result=await assistant_backtest.run("NAS100" if args["asset"]=="NQ" else args["asset"])
             else:raise ValueError("unknown private tool")
         else:result=await _run_tool(name,args)
         output = json.dumps(result, default=str)
