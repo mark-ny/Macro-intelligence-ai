@@ -43,6 +43,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    mode: Literal["quick","research"] = "research"
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=40)
 
 
@@ -64,7 +65,7 @@ async def respond(request: ChatRequest,http_request: Request,private: bool):
 
     try:
         reply = await chat_service.get_chat_response(
-            [{"role": m.role, "content": m.content} for m in request.messages],private=private
+            [{"role": m.role, "content": m.content} for m in request.messages],private=private,**({"mode":"quick"} if request.mode=="quick" else {})
         )
         return {"reply": reply}
     except chat_service.ChatNotConfigured as exc:
@@ -74,3 +75,8 @@ async def respond(request: ChatRequest,http_request: Request,private: bool):
     except Exception as exc:
         logger.warning("Chat assistant request failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Chat assistant is temporarily unavailable.") from exc
+
+@router.get("/admin/research/{asset}",dependencies=[Depends(verify_admin)])
+async def native_research(asset:Literal["XAUUSD","NAS100"]):
+    from app.services import assistant_research
+    return await assistant_research.desk(asset)
