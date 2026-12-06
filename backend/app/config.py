@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     tickerall_api_key: str = ""
     tickerall_account_id: str = ""
     tickerall_auto_reconnect_enabled: bool = False
+    tickerall_durable_recovery_enabled: bool = False
     tickerall_demo_investor_password: str = ""
     tickerall_demo_login: str = ""
     tickerall_demo_server: str = ""
