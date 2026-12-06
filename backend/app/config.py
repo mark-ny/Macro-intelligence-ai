@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
     marginpad_validated_alerts_enabled: bool = False
+    marginpad_autonomous_policy_enabled: bool = False
     marginpad_api_key: str = ""
     marginpad_nasdaq_symbol: str = ""
     marginpad_history_enabled: bool = True
