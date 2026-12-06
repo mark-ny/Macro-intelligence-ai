@@ -57,11 +57,11 @@ function localSpeak(text:string,signal:AbortSignal,voice:SpeechSynthesisVoice):P
  return new Promise((resolve,reject)=>{
   if(signal.aborted){reject(new DOMException("Cancelled","AbortError"));return}
   const synth=window.speechSynthesis,u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;u.rate=1;
-  let settled=false;let timer:number;
+  let settled=false;
   const complete=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener("abort",cancel);u.onend=null;u.onerror=null;if(error)reject(error);else resolve()};
   const cancel=()=>{complete(new DOMException("Cancelled","AbortError"));synth.cancel()};
   signal.addEventListener("abort",cancel,{once:true});u.onend=()=>complete();u.onerror=()=>complete(Error("Device speech could not play."));
-  timer=window.setTimeout(()=>{complete(Error("Speech playback timed out."));synth.cancel()},Math.min(180000,Math.max(30000,text.length*150)));
+  const timer=window.setTimeout(()=>{complete(Error("Speech playback timed out."));synth.cancel()},Math.min(180000,Math.max(30000,text.length*150)));
   synth.cancel();synth.speak(u);
  });
 }
@@ -88,11 +88,12 @@ async function speakReply(text:string,userId:string,signal:AbortSignal,mode:"aut
  const blob=await response.blob();if(blob.size>1000000||!blob.size||!blob.type.startsWith("audio/mpeg"))throw Error("Invalid spoken response.");
  const url=URL.createObjectURL(blob),audio=new Audio(url);
  try{await new Promise<void>((resolve,reject)=>{
-  let settled=false;let timer:number;
+  let settled=false;
   const finish=(err?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener("abort",cancel);audio.onended=null;audio.onerror=null;audio.pause();if(err)reject(err);else resolve()};
   const cancel=()=>finish(new DOMException("Cancelled","AbortError"));
+  const timer=window.setTimeout(()=>finish(Error("Speech playback timed out.")),180000);
   signal.addEventListener("abort",cancel,{once:true});if(signal.aborted){cancel();return}
-  audio.onended=()=>finish();audio.onerror=()=>finish(Error("Cloud audio playback failed."));timer=window.setTimeout(()=>finish(Error("Speech playback timed out.")),180000);
+  audio.onended=()=>finish();audio.onerror=()=>finish(Error("Cloud audio playback failed."));
   audio.play().catch(()=>finish(Error("Playback blocked. Press Read last answer to retry.")));
  })}finally{audio.src="";URL.revokeObjectURL(url)}
 }
