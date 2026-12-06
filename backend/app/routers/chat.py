@@ -166,7 +166,6 @@ def stream_response(request:ChatRequest,http_request:Request,private:bool):
         try:
             async with asyncio.timeout(100):
                 async for event in chat_service.stream_chat([{"role":m.role,"content":m.content} for m in request.messages],private=private,mode=request.mode):
-                    if await http_request.is_disconnected():return
                     yield json.dumps(event,ensure_ascii=False)+"\n"
         except chat_service.ChatRateLimited:yield '{"type":"error","text":"Shared AI quota reached."}\n'
         except Exception:yield '{"type":"error","text":"Streaming unavailable or interrupted. Retry in standard mode."}\n'
