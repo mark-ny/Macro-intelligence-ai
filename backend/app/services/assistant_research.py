@@ -16,16 +16,16 @@ def native_rows(asset,frame="M15",limit=120):
     return []
 
 def completed(rows,now,minutes):
-    found={}
+    found={};conflicts=set()
     for b in rows:
         try:
             t=gold.parse(b["datetime"]);o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
             if t+timedelta(minutes=minutes)>now or not all(isfinite(v) and v>0 for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:continue
             row={"datetime":t.isoformat(),"open":o,"high":h,"low":l,"close":c}
-            if t in found and found[t]!=row:found[t]=None
-            else:found[t]=row
+            if t in found and found[t]!=row:conflicts.add(t)
+            found[t]=row
         except (KeyError,TypeError,ValueError,AttributeError,gold.FeedError):continue
-    return [v for _,v in sorted(found.items()) if v is not None]
+    return [v for _,v in sorted(found.items()) if _ not in conflicts]
 
 def frame_view(rows,now,minutes):
     rows=completed(rows,now,minutes)
@@ -78,11 +78,22 @@ async def paper_summary(asset):
     report=await asyncio.to_thread(gp.report if asset=="XAUUSD" else np.report)
     state=report.get("state") if asset=="XAUUSD" else report.get("portfolio")
     if not isinstance(state,dict):state={}
-    keys=("balance","peak_balance","equity_known_usd","drawdown_pct","paused","active","position","wins","losses","closed","unknown","consecutive_losses","risk_fraction")
+    keys=("equity","peak_equity","balance","peak_balance","equity_known_usd","drawdown_pct","paused","wins","losses","closed","closed_costed","pending","net_known_usd","unknown","consecutive_losses","risk_fraction")
     # Keep virtual ledger aggregates only; journal separately limited.
     summary={k:v for k,v in state.items() if k in keys and (v is None or isinstance(v,(bool,int,float,str)))}
+    if asset=="XAUUSD" and state.get("peak_equity") and state.get("equity") is not None:summary["current_drawdown_pct"]=100*(state["peak_equity"]-state["equity"])/state["peak_equity"]
+    summary["active_virtual_position"]=bool(state.get("active")) if asset=="XAUUSD" else bool(state.get("pending"))
+    summary["loss_reasons"]=state.get("loss_reasons",{})
     journal=[]
     for row in report.get("journal",[])[:5]:
         data=row.get("payload") or row.get("outcome") or {}
         journal.append({"date":row.get("event_at",row.get("frozen_at")),"kind":row.get("kind","pending" if row.get("outcome") is None else "evaluated"),"reason":data.get("reason",data.get("exit_reason")),"pnl":data.get("pnl",data.get("net_pnl_usd"))})
     return {"source":LABELS[asset],"paused":report.get("paused",state.get("paused")),"summary":summary,"recent_journal":journal,"research_only":True,"methodology":"Virtual ledger observations only; no actual broker fills or realized P&L."}
+
+
+def management_scenario(entry,stop,target,observed,remaining_fraction=.5):
+    """Hypothetical trade-management math, not a recommended stop movement."""
+    vals=(entry,stop,target,observed,remaining_fraction)
+    if not all(type(v) in (int,float) and isfinite(v) for v in vals) or min(entry,stop,target,observed)<=0 or not 0<remaining_fraction<1 or (stop-entry)*(target-entry)>=0:raise ValueError("Invalid simulated geometry")
+    side=1 if target>entry else -1;r=abs(entry-stop);move=side*(observed-entry)/r;target_r=side*(target-entry)/r
+    return {"observed_r":move,"target_r":target_r,"initial_stop_r":-1,"hypothetical_partial_r":(1-remaining_fraction)*move,"remaining_at_break_even_r":(1-remaining_fraction)*move,"remaining_at_initial_stop_r":(1-remaining_fraction)*move-remaining_fraction,"remaining_at_target_r":(1-remaining_fraction)*move+remaining_fraction*target_r,"research_only":True,"limitations":"Arithmetic scenario assuming fills at specified levels; excludes costs, slippage, gaps and execution. No stop is changed."}
