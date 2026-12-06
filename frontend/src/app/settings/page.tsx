@@ -71,7 +71,7 @@ export default function SettingsPage() {
         return;
       }
       const loaded: UserSettings = row
-        ? { ...DEFAULT_SETTINGS, ...row, notification_prefs: row.notification_prefs ?? {} }
+        ? { ...DEFAULT_SETTINGS, ...row, theme: "dark", notification_prefs: row.notification_prefs ?? {} }
         : { ...DEFAULT_SETTINGS, theme: getStoredTheme() };
 
       setSettings(loaded);
@@ -79,11 +79,6 @@ export default function SettingsPage() {
     });
   }, []);
 
-  function setTheme(theme: Theme) {
-    if (!settings) return;
-    setSettings({ ...settings, theme });
-    applyTheme(theme); // live preview, and works even when logged out
-  }
 
   function setNotificationPref(key: keyof NotificationPrefs, value: boolean) {
     if (!settings) return;
@@ -121,7 +116,7 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="font-display text-2xl font-medium text-ink">Settings</h1>
-        <p className="mt-1 text-sm text-muted">Theme, risk tolerance, watchlist, and notifications.</p>
+        <p className="mt-1 text-sm text-muted">Appearance, risk tolerance, watchlist, and notifications.</p>
       </div>
 
       <section className="max-w-md space-y-4 rounded border border-border bg-panel p-5">
@@ -134,17 +129,16 @@ export default function SettingsPage() {
               <span className="text-sm text-muted">Theme</span>
               <select
                 value={settings.theme}
-                onChange={(e) => setTheme(e.target.value as Theme)}
+                disabled
                 className="mt-1 w-full rounded border border-border bg-bg px-3 py-2 text-sm text-ink"
               >
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
+                <option value="dark">Obsidian — black &amp; silver</option>
               </select>
             </label>
 
             {needsLogin && (
               <p className="text-sm text-muted">
-                Theme applies right away and is remembered on this device.{" "}
+                The workspace uses the Obsidian appearance.{" "}
                 <Link href="/login" className="text-gold hover:underline">
                   Log in
                 </Link>{" "}
