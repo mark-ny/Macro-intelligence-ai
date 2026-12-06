@@ -11,7 +11,7 @@ const statusText:Record<Phase,string>={idle:"Ready to talk",permission:"Waiting 
 function plain(text:string){return text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,"$1").replace(/https?:\/\/\S+/g,"").replace(/[*`#_|~]/g," ").replace(/\s+/g," ").trim()}
 function stopTracks(stream:MediaStream){for(const track of stream.getTracks())track.stop()}
 function record(signal:AbortSignal,controls:React.MutableRefObject<Controls|null>,setPhase:(phase:Phase)=>void):Promise<Blob>{
- return new Promise(async (resolve,reject)=>{
+ return new Promise((resolve,reject)=>{
   let stream:MediaStream|null=null,recorder:MediaRecorder|null=null,ctx:AudioContext|null=null,interval:number|undefined,timer:number|undefined,done=false,total=0;
   const chunks:Blob[]=[];
   const clean=()=>{if(timer!==undefined)clearTimeout(timer);if(interval!==undefined)clearInterval(interval);signal.removeEventListener("abort",cancel);controls.current=null;if(stream)stopTracks(stream);if(ctx)void ctx.close().catch(()=>{});};
@@ -19,7 +19,7 @@ function record(signal:AbortSignal,controls:React.MutableRefObject<Controls|null
   const cancel=()=>fail(new DOMException("Voice cancelled","AbortError"));
   const finish=()=>{if(done||!recorder||recorder.state==="inactive")return;try{recorder.stop()}catch{fail(Error("Microphone recording could not finish."))}};
   signal.addEventListener("abort",cancel,{once:true});
-  try{
+  void (async()=>{try{
    if(signal.aborted){cancel();return}
    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined")throw Error("Microphone recording is unavailable in this browser. Use HTTPS and a supported browser.");
    const mime=["audio/ogg;codecs=opus","audio/webm;codecs=opus","audio/webm"].find(x=>MediaRecorder.isTypeSupported(x));
@@ -45,12 +45,12 @@ function record(signal:AbortSignal,controls:React.MutableRefObject<Controls|null
      if(!ctx||ctx.state!=="running"||done)return;
      automatic=true;analyser.getFloatTimeDomainData(buffer);let sum=0;for(const x of buffer)sum+=x*x;
      const now=performance.now(),rms=Math.sqrt(sum/buffer.length);
-     if(rms>.018){voiceFrames++;if(voiceFrames>=3){voiced=true;lastSound=now}}else voiceFrames=0;
+     if(rms>.018){voiceFrames++;if(voiceFrames>=3)voiced=true;if(voiced)lastSound=now}else voiceFrames=0;
      if(voiced&&now-lastSound>1500&&now-started>1700)finish();
      else if(!voiced&&now-started>10000)finish();
     },100);
    }catch{/* manual end remains available */}
-  }catch(e){fail(e instanceof Error?e:Error("Microphone permission denied."))}
+  }catch(e){fail(e instanceof Error?e:Error("Microphone permission denied."))}})();
  });
 }
 function localSpeak(text:string,signal:AbortSignal,voice:SpeechSynthesisVoice):Promise<void>{
@@ -102,14 +102,15 @@ export default function VoiceConversation({loading,lastReply,onActive,ask}:Props
  useEffect(()=>{onActiveRef.current=onActive},[onActive]);
  useEffect(()=>{
   const synth=window.speechSynthesis;const update=()=>{if(synth)setVoices(synth.getVoices().filter(v=>v.localService))};update();synth?.addEventListener("voiceschanged",update);
-  const {data:{subscription}}=createClient().auth.onAuthStateChange((_event,session)=>{if(user.current&&session?.user.id!==user.current)active.current?.abort()});
+  const {data:{subscription}}=createClient().auth.onAuthStateChange((_event,session)=>{if(user.current&&(session?.user.id!==user.current||session.user.app_metadata?.macro_admin!==true)){active.current?.abort();setTranscript("");setMessage("")}});
   const hidden=()=>{if(document.hidden)active.current?.abort()};document.addEventListener("visibilitychange",hidden);
   return()=>{active.current?.abort();active.current=null;controls.current=null;user.current=null;onActiveRef.current(false);subscription.unsubscribe();document.removeEventListener("visibilitychange",hidden);synth?.removeEventListener("voiceschanged",update)};
  },[]);
  async function run(replay=false){
   if(active.current||loading)return;
   if(!replay&&!window.confirm("Use your microphone? Audio is sent to the configured free OpenRouter transcription model. In hands-free mode the microphone reopens after each spoken answer, up to five turns. You can stop at any time. Device voices stay local; Auto may send answer text to Fish Audio if local playback is unavailable. Avoid sensitive information."))return;
-  const ctl=new AbortController();active.current=ctl;onActive(true);setMessage("");setTranscript("");
+  if(replay&&output!=="device"&&!window.confirm("Read the last answer aloud? Auto or Fish Audio may send the answer text to the configured speech provider if local speech is unavailable."))return;
+  const ctl=new AbortController();active.current=ctl;onActive(true);setPhase(replay?"speaking":"permission");setMessage("");setTranscript("");
   try{
    const {data:{session}}=await createClient().auth.getSession();
    if(ctl.signal.aborted)return;
