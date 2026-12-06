@@ -5,7 +5,7 @@ import {createClient} from "@/lib/supabase/client";
 const BASE=process.env.NEXT_PUBLIC_API_URL??"http://localhost:8000";
 const MAX_BYTES=240000,MAX_MS=20000,MAX_TURNS=5;
 type Phase="idle"|"permission"|"listening"|"transcribing"|"thinking"|"speaking";
-type Props={loading:boolean;lastReply:string;onActive:(active:boolean)=>void;ask:(text:string,signal:AbortSignal,userId:string)=>Promise<string|undefined>};
+type Props={loading:boolean;lastReply:string;getReply:(userId:string)=>Promise<string>;onActive:(active:boolean)=>void;ask:(text:string,signal:AbortSignal,userId:string)=>Promise<string|undefined>};
 type Controls={finish:()=>void};
 const statusText:Record<Phase,string>={idle:"Ready to talk",permission:"Waiting for microphone permission",listening:"Listening…",transcribing:"Converting speech to text…",thinking:"Researching your question…",speaking:"Speaking…"};
 function plain(text:string){return text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,"$1").replace(/https?:\/\/\S+/g,"").replace(/[*`#_|~]/g," ").replace(/\s+/g," ").trim()}
@@ -96,13 +96,13 @@ async function speakReply(text:string,userId:string,signal:AbortSignal,mode:"aut
   audio.play().catch(()=>finish(Error("Playback blocked. Press Read last answer to retry.")));
  })}finally{audio.src="";URL.revokeObjectURL(url)}
 }
-export default function VoiceConversation({loading,lastReply,onActive,ask}:Props){
+export default function VoiceConversation({loading,lastReply,getReply,onActive,ask}:Props){
  const [phase,setPhase]=useState<Phase>("idle"),[message,setMessage]=useState(""),[transcript,setTranscript]=useState(""),[handsFree,setHandsFree]=useState(false),[output,setOutput]=useState<"auto"|"device"|"cloud">("auto"),[voiceName,setVoiceName]=useState(""),[voices,setVoices]=useState<SpeechSynthesisVoice[]>([]);
  const active=useRef<AbortController|null>(null),controls=useRef<Controls|null>(null),user=useRef<string|null>(null),onActiveRef=useRef(onActive);
  useEffect(()=>{onActiveRef.current=onActive},[onActive]);
  useEffect(()=>{
   const synth=window.speechSynthesis;const update=()=>{if(synth)setVoices(synth.getVoices().filter(v=>v.localService))};update();synth?.addEventListener("voiceschanged",update);
-  const {data:{subscription}}=createClient().auth.onAuthStateChange((_event,session)=>{if(user.current&&(session?.user.id!==user.current||session.user.app_metadata?.macro_admin!==true)){active.current?.abort();setTranscript("");setMessage("")}});
+  const {data:{subscription}}=createClient().auth.onAuthStateChange((_event,session)=>{if(user.current&&(session?.user.id!==user.current||session.user.app_metadata?.macro_admin!==true)){active.current?.abort();user.current=null;setTranscript("");setMessage("")}});
   const hidden=()=>{if(document.hidden)active.current?.abort()};document.addEventListener("visibilitychange",hidden);
   return()=>{active.current?.abort();active.current=null;controls.current=null;user.current=null;onActiveRef.current(false);subscription.unsubscribe();document.removeEventListener("visibilitychange",hidden);synth?.removeEventListener("voiceschanged",update)};
  },[]);
@@ -116,7 +116,7 @@ export default function VoiceConversation({loading,lastReply,onActive,ask}:Props
    if(ctl.signal.aborted)return;
    if(!session||session.user.app_metadata?.macro_admin!==true)throw Error("Sign in as an administrator to use voice.");
    const uid=session.user.id;user.current=uid;
-   if(replay){setPhase("speaking");await speakReply(lastReply,uid,ctl.signal,output,voiceName);return}
+   if(replay){const reply=await getReply(uid);if(ctl.signal.aborted)return;if(!reply)throw Error("No answer in your current conversation.");setPhase("speaking");await speakReply(reply,uid,ctl.signal,output,voiceName);return}
    for(let turn=0;turn<(handsFree?MAX_TURNS:1);turn++){
     if(ctl.signal.aborted||document.hidden)break;
     const audio=await record(ctl.signal,controls,setPhase);setPhase("transcribing");
@@ -135,12 +135,12 @@ export default function VoiceConversation({loading,lastReply,onActive,ask}:Props
    }
    if(!ctl.signal.aborted)setMessage(handsFree?"Voice session complete. Start another when ready.":"Ready for your next question.");
   }catch(e){if(!ctl.signal.aborted)setMessage(e instanceof Error?e.message:"Voice session unavailable.")}
-  finally{if(active.current===ctl){active.current=null;controls.current=null;user.current=null;setPhase("idle");onActive(false)}}
+  finally{if(active.current===ctl){active.current=null;controls.current=null;setPhase("idle");onActive(false)}}
  }
  function stop(){active.current?.abort();setMessage("Voice session stopped.");}
  const busy=phase!=="idle";
  const button="inline-flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs hover:border-gold disabled:opacity-40";
- return <section aria-label="Voice conversation" className="border-t border-border bg-bg/60 px-3 py-2">
+ return <section id="voice-conversation" aria-label="Voice conversation" className="border-t border-border bg-bg/60 px-3 py-2">
   <div className="flex flex-wrap items-center gap-2">
    <span className="flex items-center gap-1.5 text-xs font-medium"><Headphones size={15}/> Voice conversation</span>
    <span role="status" className={"mr-auto text-xs "+(phase==="listening"?"text-positive":"text-muted")}>{phase==="listening"&&<Radio size={12} className="mr-1 inline animate-pulse"/>}{statusText[phase]}</span>
