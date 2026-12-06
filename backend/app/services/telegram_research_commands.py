@@ -180,5 +180,8 @@ async def refresh_personal():
                 status,error=await deliver(key,"TEST",{"kind":"structure_observation"},research.LABELS[asset]+"\nCompleted M15 range observation · "+stamp+"\n"+", ".join(k.replace("_"," ") for k in tags)+"\nClose "+str(v["close"])+" · preceding 19-bar bounds "+str(v["window_low"])+" / "+str(v["window_high"])+"\nHeuristic observation, not an independently validated trade signal.",token,chat)
                 if status=="sent":sent+=1
                 elif status not in ("duplicate","previous_attempt"):errors["marketwatch"]=error or "DeliveryUnconfirmed"
+        from app.services import assistant_autonomy
+        advanced=await assistant_autonomy.refresh(token,chat,s,now)
+        sent+=advanced["sent"];errors.update(advanced["asset_errors"])
         return {"state":"active","sent":sent,"asset_errors":errors}
     except Exception as exc:return {"state":"unavailable","asset_errors":{"personal_research":type(exc).__name__}}
