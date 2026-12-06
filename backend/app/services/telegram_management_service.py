@@ -51,7 +51,7 @@ async def register_webhook():
         async with httpx.AsyncClient(timeout=12,follow_redirects=False) as client:
             response=await client.post("https://api.telegram.org/bot"+token+"/setWebhook",json={
                 "url":"https://macro-intelligence-ai-backend.onrender.com/api/telegram/webhook",
-                "secret_token":secret,"allowed_updates":["message"],"drop_pending_updates":False,
+                "secret_token":secret,"allowed_updates":["message","callback_query"],"drop_pending_updates":False,
                 "max_connections":1})
         return {"status":"registered" if response.status_code==200 and response.json().get("ok") is True else "registration_failed"}
     except Exception:return {"status":"registration_unconfirmed"}
@@ -61,6 +61,19 @@ async def handle_command(update,background=None):
     if not enabled or not valid_config(token,chat) or not private_destination(chat):return {"ok":True}
     if not isinstance(update,dict):return {"ok":True}
     msg=update.get("message");uid=update.get("update_id")
+    callback=update.get("callback_query")
+    if isinstance(callback,dict):
+        source=callback.get("message") or {};sender=callback.get("from") or {}
+        if not isinstance(source,dict):return {"ok":True}
+        dest=source.get("chat") or {}
+        command=callback.get("data");cid=callback.get("id")
+        allowed={"/gold","/nasdaq","/learning","/calendar","/sessions","/alerts","/settings","/setups","/review","/journal","/agents","/menu"}
+        if not isinstance(sender,dict) or not isinstance(dest,dict) or dest.get("type")!="private" or str(dest.get("id"))!=chat or str(sender.get("id"))!=chat or not isinstance(command,str) or command not in allowed or not isinstance(cid,str) or not 1<=len(cid)<=128:return {"ok":True}
+        try:
+            async with httpx.AsyncClient(timeout=5,follow_redirects=False) as client:
+                await client.post("https://api.telegram.org/bot"+token+"/answerCallbackQuery",json={"callback_query_id":cid})
+        except Exception:pass
+        msg={"chat":dest,"from":sender,"text":command}
     if not isinstance(msg,dict) or type(uid) is not int or not 0<=uid<10**16:return {"ok":True}
     dest=msg.get("chat") or {};sender=msg.get("from") or {}
     if not isinstance(dest,dict) or not isinstance(sender,dict):return {"ok":True}
@@ -68,7 +81,31 @@ async def handle_command(update,background=None):
     cmd=msg.get("text")
     if not isinstance(cmd,str) or not cmd.strip() or len(cmd)>2000:return {"ok":True}
     cmd=cmd.strip()
-    if cmd=="/start":cmd="/help"
+    from app.services import telegram_research_commands as research
+    if cmd=="/start":cmd="/menu"
+    if cmd.split(" ",1)[0] in research.COMMANDS:
+        from app.services import telegram_assistant_service as assistant
+        key="research-command:"+destination_hash(token,chat)[:16]+":"+str(uid)
+        if not await asyncio.to_thread(assistant.claim,key):return {"ok":True}
+        async def execute():
+            from app.services.telegram_alert_service import telegram_send
+            try:
+                if cmd.split(" ",1)[0]=="/chart":
+                    from app.services import telegram_chart_snapshot as chart,assistant_research
+                    asset=assistant_research.asset_name(cmd.partition(" ")[2].strip() or "gold")
+                    if not asset:raise ValueError("Choose /chart gold or /chart nasdaq.")
+                    status,error,mid=await asyncio.wait_for(chart.send(token,chat,asset),timeout=35)
+                    await asyncio.to_thread(assistant.finish,key,status,error,mid)
+                    return
+                body=await asyncio.wait_for(research.run(cmd,uid,token,chat),timeout=45)
+            except ValueError as exc:body=str(exc)[:300]
+            except Exception:body="Research command unavailable. Check configuration or try again later."
+            message="MACRO INTELLIGENCE AI\nPrivate research desk\n\n"+body[:3700]
+            status,error,mid=await telegram_send(token,chat,message,research.MENU) if cmd=="/menu" else await telegram_send(token,chat,message)
+            await asyncio.to_thread(assistant.finish,key,status,error,mid)
+        if background is not None:background.add_task(execute)
+        else:await execute()
+        return {"ok":True}
     if cmd not in ("/signals","/bias","/performance","/status","/help","/ask"):
         from app.services import telegram_assistant_service as assistant
         question=cmd[5:].strip() if cmd.startswith("/ask ") else cmd
@@ -102,7 +139,7 @@ async def handle_command(update,background=None):
             last=(r.get("completed_m15") or [{}])[-1]
             lines.append(name+"\n  Last completed M15: "+str(last.get("datetime","unavailable"))+"\n  Learning: "+str((r.get("learning") or {}).get("state",r.get("state","unavailable"))))
         body="SYSTEM STATUS\n\n"+"\n\n".join(lines)+"\n\nResearch only; no live orders. Check the web terminal for detailed evidence."
-    else:body="RESEARCH DESK\n\nAsk a market question in plain language or /ask <question>.\n\n/signals — tracked opportunities\n/bias — dated price bias\n/performance — observation counts\n/status — provider and learning state\n/clear — clear Telegram conversation\n/help — commands"
+    else:body="RESEARCH DESK\n\nAsk a market question in plain language or /ask <question>.\n\n/signals — tracked opportunities\n/bias — dated price bias\n/performance — observation counts\n/status — provider and learning state\n/clear — clear Telegram conversation\n/menu — interactive research controls\\n/help — commands"
     await deliver(key,"TEST",{"kind":"command","command":cmd},"MACRO INTELLIGENCE AI\nPrivate research desk\n────────────────────\n\n"+body,token,chat)
     return {"ok":True}
 
@@ -117,7 +154,7 @@ async def connection_check(register_missing=False):
         p=response.json()
         if response.status_code!=200 or p.get("ok") is not True:return {"state":"webhook_check_failed","assistant_enabled":False}
         data=p.get("result") or {};url=data.get("url")
-        if not url and register_missing:
+        if register_missing and (not url or url==expected and "callback_query" not in (data.get("allowed_updates") or [])):
             result=await register_webhook()
             return {"state":result["status"],"assistant_enabled":result["status"]=="registered","registered_now":result["status"]=="registered"}
         return {"state":"registered" if url==expected else "different_webhook" if url else "registration_required","assistant_enabled":url==expected,"pending_updates":data.get("pending_update_count"),"last_error_present":bool(data.get("last_error_message"))}

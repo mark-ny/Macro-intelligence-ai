@@ -43,6 +43,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    mode: Literal["quick","research"] = "research"
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=40)
 
 
@@ -64,7 +65,7 @@ async def respond(request: ChatRequest,http_request: Request,private: bool):
 
     try:
         reply = await chat_service.get_chat_response(
-            [{"role": m.role, "content": m.content} for m in request.messages],private=private
+            [{"role": m.role, "content": m.content} for m in request.messages],private=private,**({"mode":"quick"} if request.mode=="quick" else {})
         )
         return {"reply": reply}
     except chat_service.ChatNotConfigured as exc:
@@ -74,3 +75,43 @@ async def respond(request: ChatRequest,http_request: Request,private: bool):
     except Exception as exc:
         logger.warning("Chat assistant request failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Chat assistant is temporarily unavailable.") from exc
+
+@router.get("/admin/research/{asset}",dependencies=[Depends(verify_admin)])
+async def native_research(asset:Literal["XAUUSD","NAS100"]):
+    from app.services import assistant_research
+    return await assistant_research.desk(asset)
+
+
+@router.post("/admin/chart-image",dependencies=[Depends(verify_admin)])
+async def chart_image(request:Request):
+    import base64,binascii,json
+    _check_rate_limit(request.client.host if request.client else "unknown")
+    chunks=[];size=0
+    async for chunk in request.stream():
+        size+=len(chunk)
+        if size>1400000:raise HTTPException(413,"Screenshot too large")
+        chunks.append(chunk)
+    try:
+        body=json.loads(b"".join(chunks))
+        if not isinstance(body,dict) or set(body)!={"question","mime","image"}:raise ValueError()
+        if not isinstance(body["image"],str) or len(body["image"])>1333336:raise ValueError()
+        image=base64.b64decode(body["image"],validate=True)
+        return {"reply":await chat_service.analyze_chart_image(body["question"],body["mime"],image),"source":"user-uploaded screenshot, not live market evidence"}
+    except (ValueError,TypeError,KeyError,binascii.Error):raise HTTPException(400,"Invalid PNG or JPEG screenshot") from None
+    except chat_service.ChatRateLimited:raise HTTPException(429,"AI request quota reached") from None
+    except chat_service.ChatNotConfigured:raise HTTPException(503,"Configured free vision model required") from None
+    except Exception:raise HTTPException(502,"Screenshot analysis unavailable") from None
+
+
+@router.get("/admin/quota",dependencies=[Depends(verify_admin)])
+async def quota():
+    from datetime import datetime,timezone,timedelta
+    import asyncio
+    from app.config import get_settings
+    from app.database import get_supabase
+    now=datetime.now(timezone.utc);s=get_settings()
+    def read():
+        rows=get_supabase().table("openrouter_request_events").select("requested_at").gt("requested_at",(now-timedelta(days=1)).isoformat()).order("requested_at",desc=True).limit(100).execute().data
+        recent=sum(datetime.fromisoformat(x["requested_at"].replace("Z","+00:00"))>now-timedelta(minutes=1) for x in rows)
+        return {"reserved_last_24h":len(rows),"limit_24h":max(0,min(50,s.openrouter_requests_per_day)),"reserved_last_minute":recent,"limit_minute":max(0,min(20,s.openrouter_requests_per_minute)),"checked_at":now.isoformat(),"methodology":"Shared internal request reservations, not OpenRouter's remaining provider quota."}
+    return await asyncio.to_thread(read)

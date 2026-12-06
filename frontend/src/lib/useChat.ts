@@ -27,7 +27,7 @@ let requestId = 0;
 let scope="public";
 let authReady:Promise<void>|null=null;
 function applySession(session:Session|null){
- const next=session?.user.app_metadata?.macro_admin===true?"admin:"+session.user.id:"public";
+ const next=session?(session.user.app_metadata?.macro_admin===true?"admin:":"account:")+session.user.id:"public";
  if(next===scope)return;
  scope=next;requestId++;activeRequest?.abort();activeRequest=null;
  publish({messages:next==="public"?readMessages():[],loading:false,error:null});
@@ -84,7 +84,7 @@ function getServerSnapshot() {
   return initial;
 }
 
-async function sendMessage(text: string) {
+async function sendMessage(text: string,mode:"quick"|"research"="research") {
   initialize();
   await authReady;
   const trimmed = text.trim();
@@ -112,7 +112,7 @@ async function sendMessage(text: string) {
       method: "POST",
       headers: { "Content-Type": "application/json",...(privateMode&&session?{Authorization:"Bearer "+session.access_token}:{}) },
       signal: controller.signal,
-      body: JSON.stringify({ messages: history.map(m => ({ ...m, content: m.content.slice(0, 4000) })) }),
+      body: JSON.stringify({ mode,messages: history.map(m => ({ ...m, content: m.content.slice(0, 4000) })) }),
     });
     if (id !== requestId) return;
     if (res.status === 429) {
@@ -148,9 +148,14 @@ function clearConversation() {
   publish({ messages: [], loading: false, error: null }, true);
 }
 
+function replaceConversation(messages:ChatMessage[]){
+ initialize();requestId++;activeRequest?.abort();activeRequest=null;
+ publish({messages:messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string").slice(-MAX_STORED_MESSAGES),loading:false,error:null},scope==="public");
+}
+
 /** Shared browser conversation for the widget and full assistant, with a
  * stable server snapshot for hydration and no effect-driven state updates. */
 export function useChat() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return { ...snapshot, sendMessage, clearConversation };
+  return { ...snapshot, sendMessage, clearConversation, replaceConversation };
 }
