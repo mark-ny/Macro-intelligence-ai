@@ -92,3 +92,11 @@ async def test_native_streaming_deltas(monkeypatch):
     events=[x async for x in chat.stream_chat([{"role":"user","content":"Hello"}])]
     assert events==[{"type":"delta","text":"First "},{"type":"delta","text":"second"},{"type":"done","truncated":False}]
     assert reservations==[1]
+
+
+def test_pre_pairing_reply_cannot_overwrite_shared_history(monkeypatch):
+    from app.services import telegram_research_state as store
+    state={"memory":True,"linked_user":"admin","history":[{"role":"user","content":"new shared thread"}]}
+    monkeypatch.setattr(store,"change",lambda scope,fn:fn(state))
+    store.persist_history("scope",[{"role":"user","content":"old private context"}])
+    assert state["history"]==[{"role":"user","content":"new shared thread"}]
