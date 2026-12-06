@@ -72,6 +72,9 @@ async def run(cmd,uid,token,chat):
                 s[{"/briefings":"briefings","/memory":"memory","/eventreminders":"eventreminders","/marketwatch":"marketwatch"}[name]]=arg=="on"
                 if name=="/memory" and arg=="off":s["history"]=[]
         await asyncio.to_thread(store.change,scope,modify)
+        if name=="/memory" and arg=="off":
+            from app.services import telegram_assistant_service as assistant
+            async with assistant.LOCK:assistant.HISTORY.clear()
         return "Preference updated. Quiet hours apply to new personal alerts and briefings, not existing validated-signal deliveries."
     _,s=await asyncio.to_thread(store.load,scope)
     if name=="/alerts":return "Personal alerts\n"+("\n".join(f'{a["id"]} · {a["asset"]} {a["direction"]} {a["level"]} · {a["status"]}' for a in s["alerts"]) or "None.")
