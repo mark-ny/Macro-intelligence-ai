@@ -80,3 +80,24 @@ async def respond(request: ChatRequest,http_request: Request,private: bool):
 async def native_research(asset:Literal["XAUUSD","NAS100"]):
     from app.services import assistant_research
     return await assistant_research.desk(asset)
+
+
+@router.post("/admin/chart-image",dependencies=[Depends(verify_admin)])
+async def chart_image(request:Request):
+    import base64,binascii,json
+    _check_rate_limit(request.client.host if request.client else "unknown")
+    chunks=[];size=0
+    async for chunk in request.stream():
+        size+=len(chunk)
+        if size>1400000:raise HTTPException(413,"Screenshot too large")
+        chunks.append(chunk)
+    try:
+        body=json.loads(b"".join(chunks))
+        if not isinstance(body,dict) or set(body)!={"question","mime","image"}:raise ValueError()
+        if not isinstance(body["image"],str) or len(body["image"])>1333336:raise ValueError()
+        image=base64.b64decode(body["image"],validate=True)
+        return {"reply":await chat_service.analyze_chart_image(body["question"],body["mime"],image),"source":"user-uploaded screenshot, not live market evidence"}
+    except (ValueError,TypeError,KeyError,binascii.Error):raise HTTPException(400,"Invalid PNG or JPEG screenshot") from None
+    except chat_service.ChatRateLimited:raise HTTPException(429,"AI request quota reached") from None
+    except chat_service.ChatNotConfigured:raise HTTPException(503,"Configured free vision model required") from None
+    except Exception:raise HTTPException(502,"Screenshot analysis unavailable") from None
