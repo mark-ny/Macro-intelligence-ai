@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
     marginpad_validated_alerts_enabled: bool = False
+    marginpad_autonomous_policy_enabled: bool = False
     marginpad_api_key: str = ""
     marginpad_nasdaq_symbol: str = ""
     marginpad_history_enabled: bool = True
@@ -63,6 +64,7 @@ class Settings(BaseSettings):
     tickerall_api_key: str = ""
     tickerall_account_id: str = ""
     tickerall_auto_reconnect_enabled: bool = False
+    tickerall_durable_recovery_enabled: bool = False
     tickerall_demo_investor_password: str = ""
     tickerall_demo_login: str = ""
     tickerall_demo_server: str = ""

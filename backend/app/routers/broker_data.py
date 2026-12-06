@@ -59,6 +59,10 @@ async def quote_stream(request:Request):
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
     result=await feed.scheduled()
+    if feed.configured():
+        from app.services import provider_health_history as health
+        try:await asyncio.to_thread(health.sample,"tickerall",result,feed.now())
+        except Exception:result["health_history"]="persistence_unavailable"
     recovery=result.get("recovery",{})
     if recovery.get("state")=="operator_action_required":
         # Durable daily dedup; never include credentials or raw upstream text.
@@ -225,7 +229,11 @@ async def provider_quality():
                 results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
         try:spot=continuity.stored_spot_reference(feed.now())
         except Exception:spot=continuity.daily_spot_reference([],feed.now())
-        return {"reports":results,"spot_reference":spot,"cme_nq_verified":False,"live_failover_enabled":False}
+        discrepancy={"state":"unavailable","equivalent_feed_verified":False}
+        if feed.configured() and get_settings().tickerall_gold_symbol.strip() in feed.symbols():
+            try:discrepancy=continuity.daily_discrepancy(feed.history(get_settings().tickerall_gold_symbol.strip(),"D1")["bars"],spot,feed.now())
+            except Exception:pass
+        return {"reports":results,"spot_reference":spot,"daily_discrepancy":discrepancy,"cme_nq_verified":False,"live_failover_enabled":False}
     return await asyncio.to_thread(load)
 
 
@@ -255,3 +263,14 @@ async def reconnect():
 async def learning_progress(provider:Literal["tickerall","marginpad"]="tickerall"):
     from app.services import native_learning_progress as service
     return await asyncio.to_thread(service.report,provider)
+
+@router.get("/admin/provider-health",dependencies=[Depends(verify_admin)])
+async def provider_health(provider:Literal["tickerall","marginpad"]="tickerall"):
+    from app.services import provider_health_history as health
+    return await asyncio.to_thread(health.report,provider,feed.now())
+
+
+@router.get("/admin/cross-asset-confirmation",dependencies=[Depends(verify_admin)])
+async def cross_asset_confirmation():
+    from app.services import cross_asset_confirmation as service
+    return await asyncio.to_thread(service.report)

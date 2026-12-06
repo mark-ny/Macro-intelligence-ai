@@ -25,7 +25,7 @@ def read_retry_remaining():
     return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
@@ -162,6 +162,14 @@ async def recover():
             raise FeedError("BrokerMarketClosed")
         # Fresh exact-account verification immediately before the mutation.
         # cached_cold_roster never returns cached data outside active cooldown.
+        lease=None
+        if getattr(s,"tickerall_durable_recovery_enabled",False):
+            from app.services import durable_broker_recovery as durable
+            try:lease=await asyncio.to_thread(durable.claim,now())
+            except Exception:raise FeedError("RecoveryPersistenceUnavailable") from None
+            if not lease["claimed"]:
+                RECOVERY.update(state=lease["state"] if lease["state"] in ("reconnecting","operator_action_required","retry_wait") else "retry_wait",next_attempt=time.monotonic()+lease["retry"])
+                raise FeedError("BrokerReconnectCooldown")
         RECOVERY.update(state="reconnecting",next_attempt=time.monotonic()+300,last_attempt_at=iso(now()),last_error=None)
         rate_wait=0
         try:
@@ -197,6 +205,13 @@ async def recover():
             if RECOVERY["state"]!="operator_action_required":
                 RECOVERY.update(state="retry_wait",next_attempt=time.monotonic()+max(rate_wait,min(1800,120*2**min(RECOVERY["failures"]-1,4))))
             raise FeedError(reason) from None
+        finally:
+            if lease and lease.get("claimed"):
+                try:await asyncio.to_thread(durable.finish,lease["token"],RECOVERY["state"],retry_remaining(),now())
+                except Exception:
+                    # The pre-write durable lease remains active until expiry.
+                    import logging
+                    logging.getLogger(__name__).warning("TickerAll durable recovery finalization unavailable")
 
 async def account(require_hot=True):
     a=await cached_cold_roster()

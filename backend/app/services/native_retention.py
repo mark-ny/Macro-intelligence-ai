@@ -51,7 +51,12 @@ def fit(frames,feature_fn,previous):
     untouched=np.ones(SHAPE,dtype=bool)
     for idx in seen:untouched[idx]=False
     if not np.array_equal(q[untouched],old[untouched]):raise RuntimeError("UnvisitedWeightChanged")
-    return {"version":VERSION,"q":q.tolist(),"prior_id":previous["id"],"prior_hash":digest(prior["q"]),"weight_hash":digest(q.tolist()),"trained_through":bars[-1]["datetime"],"training":{"new_transitions":len(eligible),"updates":updates,"rehearsal_buffer":len(adverse),"prior_nonzero_cells":int(learned.sum()),"unvisited_prior_cells_preserved":int((learned&untouched).sum()),"changed_prior_cells":int((learned&(q!=old)).sum()),"mean_abs_weight_change":float(np.abs(q-old).mean()),"observed_failure_reasons":failures,"automatic_promotion":False}}
+    regime_audit={}
+    for i,name in enumerate(("normal_volatility","high_volatility")):
+        mask=(slice(None),slice(None),slice(None),i)
+        old_group=old[mask];new_group=q[mask];untouched_group=untouched[mask]
+        regime_audit[name]={"new_transitions":sum(states[j][-1]==i for j in eligible),"prior_nonzero":int((old_group!=0).sum()),"preserved_unvisited":int(((old_group!=0)&untouched_group).sum()),"changed_prior":int(((old_group!=0)&(old_group!=new_group)).sum()),"unvisited_exact":bool(np.array_equal(old_group[untouched_group],new_group[untouched_group]))}
+    return {"version":VERSION,"q":q.tolist(),"prior_id":previous["id"],"prior_hash":digest(prior["q"]),"weight_hash":digest(q.tolist()),"trained_through":bars[-1]["datetime"],"training":{"new_transitions":len(eligible),"regime_audit":regime_audit,"updates":updates,"rehearsal_buffer":len(adverse),"prior_nonzero_cells":int(learned.sum()),"unvisited_prior_cells_preserved":int((learned&untouched).sum()),"changed_prior_cells":int((learned&(q!=old)).sum()),"mean_abs_weight_change":float(np.abs(q-old).mean()),"observed_failure_reasons":failures,"automatic_promotion":False}}
 
 def compare(data,bars,challenger,incumbent,start,end):
     q=np.asarray(challenger["q"],dtype=float)

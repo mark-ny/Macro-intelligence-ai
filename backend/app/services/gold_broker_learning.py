@@ -195,6 +195,10 @@ def simulate(bars,events,rule,start,end):
                 reason="coverage_gap"
                 if entry is not None:exit_=x["open"];unresolved+=1
                 break
+            if entry is None and j<=i+rule.get("entry_delay_bars",0):
+                # A waiting candle that touches either level invalidates the setup.
+                if x["low"]<=min(stop,target) or x["high"]>=max(stop,target):reason="pre_entry_invalidation";break
+                continue
             if entry is None:
                 entry=x["open"]
                 if side*(entry-stop)<=0 or side*(target-entry)<=0:entry=None;reason="opening_gap";break
@@ -245,6 +249,9 @@ def fit(frames,feature_fn=None):
     from app.services import regime_strategy
     artifact["regime_strategy"],metrics["regime_strategy"]=regime_strategy.fit(bars,events,d,split)
     if selected:
+        from app.services import native_entry_timing
+        timing,metrics["entry_timing"]=native_entry_timing.fit(bars,events,selected["rule"],split)
+        if timing:artifact["entry_timing"]=timing
         from app.services.native_adaptive_exits import VERSION as exit_version
         adaptive={**selected["rule"],"adaptive_exit":exit_version}
         artifact["adaptive_exit_rule"]=adaptive
@@ -275,6 +282,9 @@ def forward(artifact,frozen,instrument=None):
     if artifact.get("regime_strategy"):
         from app.services import regime_strategy
         r["regime_strategy"]=regime_strategy.forward(artifact["regime_strategy"],merged["M15"],event_map(merged["M15"],d[3]),d,rule,start,end)
+    if artifact.get("entry_timing"):
+        from app.services import native_entry_timing
+        r["entry_timing"]=native_entry_timing.compare(artifact["entry_timing"],merged["M15"],event_map(merged["M15"],d[3]),start,end)
     if artifact.get("adaptive_exit_rule"):
         adaptive=simulate(merged["M15"],event_map(merged["M15"],d[3]),artifact["adaptive_exit_rule"],start,end)
         base=r["rule_result"]

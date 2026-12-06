@@ -40,7 +40,13 @@ async def context_status():return await asyncio.to_thread(context.report)
 @router.get("/admin/validation",dependencies=[Depends(verify_admin)])
 async def validation_status():return await asyncio.to_thread(validation.report)
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
-async def refresh():return await mp.scheduled()
+async def refresh():
+    result=await mp.scheduled()
+    if mp.enabled():
+        from app.services import provider_health_history as health
+        try:await asyncio.to_thread(health.sample,"marginpad",result,mp.now())
+        except Exception:result["health_history"]="persistence_unavailable"
+    return result
 @router.post("/learning/refresh",dependencies=[Depends(verify_refresh_token)])
 async def scheduled_learning():return await learning.refresh()
 @router.post("/derivatives/refresh",dependencies=[Depends(verify_refresh_token)])

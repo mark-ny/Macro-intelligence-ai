@@ -5,10 +5,10 @@ import type {IChartApi,ISeriesApi,IPriceLine,MouseEventParams,Time,UTCTimestamp,
 import type {IctWorkspace,TerminalSignal} from "@/lib/apiClient";
 import {computeStudy,normalizeBars,heikin,timeOf,studyNames} from "./chartStudies";
 import type {Bar,Study,StudyConfig} from "./chartStudies";
-import {drawOverlay,readDrawings,toolList,pointsNeeded,nearestAnchor,advancePlacement} from "./chartDrawings";
+import {drawOverlay,readDrawings,toolList,pointsNeeded,nearestAnchor,advancePlacement,relocateAnchor} from "./chartDrawings";
 import type {Drawing,Point,Tool} from "./chartDrawings";
 export type FormingBar=Bar&{provisional:true;samples:number;as_of:string};
-export type Props={data:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">;signal?:TerminalSignal|null;frame?:string;liveQuote?:number|null;forming?:FormingBar|null;mt5?:boolean;quoteLabel?:string};
+export type Props={data:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">;signal?:TerminalSignal|null;frame?:string;liveQuote?:number|null;forming?:FormingBar|null;mt5?:boolean;quoteLabel?:string;syncGroup?:string};
 type Style="candles"|"hollow"|"bars"|"line"|"area"|"baseline"|"heikin";
 type Main=ISeriesApi<"Candlestick">|ISeriesApi<"Bar">|ISeriesApi<"Line">|ISeriesApi<"Area">|ISeriesApi<"Baseline">;
 type PlotSeries=ISeriesApi<"Line">|ISeriesApi<"Histogram">;
@@ -32,7 +32,7 @@ function mainSeries(chart:IChartApi,style:Style):{main:Main;setBars:Engine["setB
  return {main:s,setBars:(b,inc,n)=>{const rows=ohlc(style==="heikin"?heikin(b):b);if(inc)rows.slice(Math.max(0,n-1)).forEach(x=>s.update(x));else s.setData(rows)}};
 }
 function canIncrement(prev:Bar[],next:Bar[]){return prev.length>0&&next.length>=prev.length&&next.length-prev.length<=2&&prev.slice(0,-1).every((b,i)=>{const c=next[i];return c&&b.datetime===c.datetime&&b.open===c.open&&b.high===c.high&&b.low===c.low&&b.close===c.close})&&prev[prev.length-1].datetime===next[prev.length-1]?.datetime}
-export default function NativeChart({data,signal=null,frame="daily",liveQuote=null,forming=null,quoteLabel="LIVE BID"}:Props){
+export default function NativeChart({data,signal=null,frame="daily",liveQuote=null,forming=null,quoteLabel="LIVE BID",syncGroup}:Props){
  const root=useRef<HTMLDivElement>(null),host=useRef<HTMLDivElement>(null),engine=useRef<Engine|null>(null),oldBars=useRef<Bar[]>([]),lastRange=useRef<LogicalRange|null>(null);
  const completed=useMemo(()=>normalizeBars(data.bars),[data.bars]);
  const partial=forming&&(!completed.length||timeOf(forming.datetime)>timeOf(completed[completed.length-1].datetime))&&normalizeBars([forming]).length?forming:null;
@@ -46,12 +46,12 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
  const settingsKey="macro-chart-settings-v1:"+data.asset+":"+frame;
  const bars=useMemo(()=>replay===null?(partial?[...completed,partial]:completed):completed.slice(0,Math.max(1,Math.min(replay,completed.length))),[completed,partial,replay]);
  const [stayDrawing,setStayDrawing]=useState(false);
- const model=useRef({drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing});
+ const model=useRef({drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay});
  const aiOverlay=useRef<Drawing[]>([]),hoverPoint=useRef<Point|null>(null);
  const lastPaint=useRef(0);
  useEffect(()=>{const timer=window.setTimeout(()=>{setDrawings(readDrawings(storageKey));try{const p=JSON.parse(localStorage.getItem(settingsKey)??"{}");if(["candles","hollow","bars","line","area","baseline","heikin"].includes(p.style))setStyle(p.style);if(p.theme==="light"||p.theme==="dark")setTheme(p.theme);if(Array.isArray(p.studies))setStudies(p.studies.filter((s:StudyConfig)=>studyNames.includes(s.id)&&Number.isInteger(s.period)&&s.period>=2&&s.period<=300&&/^#[0-9a-f]{6}$/i.test(s.color)).slice(0,8))}catch{/* use defaults */}setLoaded(true)},0);return()=>window.clearTimeout(timer)},[storageKey,settingsKey]);
  useEffect(()=>{if(loaded)try{localStorage.setItem(storageKey,JSON.stringify(drawings));localStorage.setItem(settingsKey,JSON.stringify({style,theme,studies}))}catch{/* storage unavailable */}},[loaded,storageKey,settingsKey,drawings,style,theme,studies]);
- useEffect(()=>{model.current={drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing};engine.current?.redraw()},[drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing]);
+ useEffect(()=>{model.current={drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay};engine.current?.redraw()},[drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay]);
  useEffect(()=>{
   const el=host.current;if(!el)return;
   const chart=createChart(el,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#000000"},textColor:"#b2b5be",fontSize:12,attributionLogo:true},grid:{vertLines:{color:"#202020"},horzLines:{color:"#202020"}},rightPriceScale:{borderColor:"#333333",scaleMargins:{top:.1,bottom:.1}},timeScale:{borderColor:"#333333",timeVisible:true,secondsVisible:false,rightOffset:8,barSpacing:8,minBarSpacing:1.5},crosshair:{mode:CrosshairMode.Normal},handleScroll:true,handleScale:true});
@@ -68,7 +68,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
   const onMove=(e:MouseEventParams<Time>)=>{const m=model.current;const p=getPoint(e);hoverPoint.current=p;requestUpdate();const t=performance.now();if(t-lastPaint.current>35){lastPaint.current=t;setHover(typeof e.time==="number"?m.bars.find(b=>stamp(b.datetime)===e.time)??null:null)}};
   const onClick=(e:MouseEventParams<Time>)=>{const m=model.current,p=getPoint(e);if(!p||!e.point||m.tool==="cursor"||m.hidden)return;
    if(m.tool==="select"){
-    if(m.editAnchor!==null&&m.selected!==null){const d=m.drawings[m.selected];if(!d||d.locked)return;const next:Drawing={...d,[(["a","b","c"] as const)[m.editAnchor]]:p};if(next.kind==="position"&&next.b&&next.c&&(next.a.price===next.b.price||(next.b.price-next.a.price)*(next.c.price-next.a.price)>=0))return;setUndo(v=>[...v.slice(-29),m.drawings]);setRedo([]);setDrawings(m.drawings.map((x,i)=>i===m.selected?next:x));setEditAnchor(null);return}
+    if(m.editAnchor!==null&&m.selected!==null){const d=m.drawings[m.selected];if(!d||d.locked)return;const next=relocateAnchor(d,m.editAnchor,p);if(!next)return;setUndo(v=>[...v.slice(-29),m.drawings]);setRedo([]);setDrawings(m.drawings.map((x,i)=>i===m.selected?next:x));setEditAnchor(null);return}
     const found=nearestAnchor(m.drawings,e.point,convert);setSelected(found?.index??null);return;
    }
    const placement=advancePlacement(m.tool,m.pending,p,m.stayDrawing);
@@ -79,10 +79,57 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
    const drawing:Drawing={kind:m.tool,a:a[0],...(a[1]?{b:a[1]}:{}),...(a[2]?{c:a[2]}:{}),color:m.ink,width:m.width,dashed:m.dashed,...(m.tool==="text"?{text:m.note.trim().slice(0,160)||"Note"}:{})};
    setUndo(v=>[...v.slice(-29),m.drawings]);setRedo([]);const nextDrawings=[...m.drawings.slice(-199),drawing];model.current={...model.current,drawings:nextDrawings,selected:null};setDrawings(nextDrawings);setSelected(null);
   };
+  // Intercept a selected anchor before the chart's normal pan handler.
+  // Commit once on release so undo restores the entire gesture.
+  let drag:{pointer:number;index:number;anchor:number;original:Drawing[];next:Drawing[]}|null=null;
+  const pixel=(e:PointerEvent)=>{const rect=el.getBoundingClientRect();return {x:e.clientX-rect.left,y:e.clientY-rect.top}};
+  const dragPoint=(e:PointerEvent):Point|null=>{
+   const p=pixel(e);if(p.x<0||p.y<0||p.y>chart.panes()[0].getHeight())return null;
+   const t=chart.timeScale().coordinateToTime(p.x),raw=main.coordinateToPrice(p.y);
+   if(typeof t!=="number"||raw===null||!Number.isFinite(raw)||raw<=0)return null;
+   const row=model.current.bars.find(b=>stamp(b.datetime)===t);if(!row)return null;
+   const price=model.current.magnet?[row.open,row.high,row.low,row.close].reduce((a,b)=>Math.abs(a-raw)<=Math.abs(b-raw)?a:b):raw;
+   return {date:row.datetime,price};
+  };
+  const down=(e:PointerEvent)=>{
+   const m=model.current;if(e.button!==0||m.hidden||m.tool!=="select"||m.selected===null||m.editAnchor!==null)return;
+   const found=nearestAnchor(m.drawings,pixel(e),convert);
+   if(!found||found.index!==m.selected||m.drawings[found.index].locked)return;
+   e.preventDefault();e.stopImmediatePropagation();drag={pointer:e.pointerId,index:found.index,anchor:found.anchor,original:m.drawings,next:m.drawings};el.setPointerCapture(e.pointerId);
+  };
+  const move=(e:PointerEvent)=>{
+   if(!drag||drag.pointer!==e.pointerId)return;e.preventDefault();e.stopImmediatePropagation();
+   const point=dragPoint(e);if(!point)return;
+   const replacement=relocateAnchor(drag.original[drag.index],drag.anchor,point);if(!replacement)return;
+   drag.next=drag.original.map((d,i)=>i===drag!.index?replacement:d);model.current={...model.current,drawings:drag.next};requestUpdate();
+  };
+  const end=(e:PointerEvent)=>{
+   if(!drag||drag.pointer!==e.pointerId)return;e.preventDefault();e.stopImmediatePropagation();
+   const d=drag;drag=null;const commit=e.type==="pointerup"&&d.next!==d.original;
+   const next=commit?d.next:d.original;model.current={...model.current,drawings:next};
+   if(commit){setUndo(v=>[...v.slice(-29),d.original]);setRedo([]);setDrawings(next)}requestUpdate();
+   if(el.hasPointerCapture(e.pointerId))el.releasePointerCapture(e.pointerId);
+  };
+  el.addEventListener("pointerdown",down,true);el.addEventListener("pointermove",move,true);el.addEventListener("pointerup",end,true);el.addEventListener("pointercancel",end,true);el.addEventListener("lostpointercapture",end,true);
+  // Only a user gesture can originate a linked visible-time-range change.
+  // Receiving a range cancels that permission to avoid clamping feedback.
+  let activeUntil=0;
+  const arm=()=>{activeUntil=performance.now()+800};
+  const armMove=(event:PointerEvent)=>{if(event.buttons)arm()};
+  const linkedRange=(range:{from:Time;to:Time}|null)=>{
+   if(!syncGroup||model.current.replay!==null||performance.now()>activeUntil||!range||typeof range.from!=="number"||typeof range.to!=="number")return;
+   window.dispatchEvent(new CustomEvent("macro-chart-linked-range",{detail:{group:syncGroup,source:el,from:range.from,to:range.to}}));
+  };
+  const receive=(event:Event)=>{
+   const d=(event as CustomEvent).detail;
+   if(!syncGroup||model.current.replay!==null||!d||d.group!==syncGroup||d.source===el||!Number.isFinite(d.from)||!Number.isFinite(d.to)||d.from>=d.to||!model.current.bars.length)return;
+   activeUntil=0;try{chart.timeScale().setVisibleRange({from:d.from as UTCTimestamp,to:d.to as UTCTimestamp})}catch{/* no overlapping loaded dates */}
+  };
+  if(syncGroup){el.addEventListener("wheel",arm,{passive:true});el.addEventListener("pointerdown",arm);el.addEventListener("pointermove",armMove);window.addEventListener("macro-chart-linked-range",receive);chart.timeScale().subscribeVisibleTimeRangeChange(linkedRange)}
   chart.subscribeCrosshairMove(onMove);chart.subscribeClick(onClick);
-  return()=>{lastRange.current=chart.timeScale().getVisibleLogicalRange();chart.unsubscribeClick(onClick);chart.unsubscribeCrosshairMove(onMove);chart.remove();engine.current=null};
- },[style,studies]);
- useEffect(()=>{const e=engine.current;if(!e)return;const dark=theme==="dark";e.chart.applyOptions({layout:{background:{type:ColorType.Solid,color:dark?"#000000":"#ffffff"},textColor:dark?"#b2b5be":"#343a46"},grid:{vertLines:{visible:grid,color:dark?"#202020":"#edf0f3"},horzLines:{visible:grid,color:dark?"#202020":"#edf0f3"}},crosshair:{mode:magnet?CrosshairMode.Magnet:CrosshairMode.Normal},rightPriceScale:{mode:scale==="log"?PriceScaleMode.Logarithmic:scale==="percent"?PriceScaleMode.Percentage:scale==="indexed"?PriceScaleMode.IndexedTo100:PriceScaleMode.Normal},handleScroll:tool==="cursor"||tool==="select"});e.redraw()},[theme,grid,magnet,scale,tool,style,studies]);
+  return()=>{if(syncGroup){el.removeEventListener("wheel",arm);el.removeEventListener("pointerdown",arm);el.removeEventListener("pointermove",armMove);window.removeEventListener("macro-chart-linked-range",receive);chart.timeScale().unsubscribeVisibleTimeRangeChange(linkedRange)}el.removeEventListener("pointerdown",down,true);el.removeEventListener("pointermove",move,true);el.removeEventListener("pointerup",end,true);el.removeEventListener("pointercancel",end,true);el.removeEventListener("lostpointercapture",end,true);lastRange.current=chart.timeScale().getVisibleLogicalRange();chart.unsubscribeClick(onClick);chart.unsubscribeCrosshairMove(onMove);chart.remove();engine.current=null};
+ },[style,studies,syncGroup]);
+ useEffect(()=>{const e=engine.current;if(!e)return;const dark=theme==="dark";e.chart.applyOptions({layout:{background:{type:ColorType.Solid,color:dark?"#000000":"#ffffff"},textColor:dark?"#b2b5be":"#343a46"},grid:{vertLines:{visible:grid,color:dark?"#202020":"#edf0f3"},horzLines:{visible:grid,color:dark?"#202020":"#edf0f3"}},crosshair:{mode:magnet?CrosshairMode.Magnet:CrosshairMode.Normal},rightPriceScale:{mode:scale==="log"?PriceScaleMode.Logarithmic:scale==="percent"?PriceScaleMode.Percentage:scale==="indexed"?PriceScaleMode.IndexedTo100:PriceScaleMode.Normal},handleScroll:tool==="cursor"||tool==="select"});e.redraw()},[theme,grid,magnet,scale,tool,style,studies,syncGroup]);
  useEffect(()=>{
   const e=engine.current;if(!e)return;const prev=oldBars.current,inc=canIncrement(prev,bars);const range=e.chart.timeScale().getVisibleRange();e.setBars(bars,inc,prev.length);
   for(const p of e.plots){const plot=computeStudy(bars,p.config)[p.index];const rows=bars.map((b,i)=>plot.values[i]===null?{time:stamp(b.datetime)}:{time:stamp(b.datetime),value:plot.values[i]!});p.series.setData(rows)}
@@ -90,7 +137,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
   else if(replay!==null&&bars.length){e.chart.timeScale().scrollToRealTime()}
   else if(!inc&&range&&bars.length&&replay===null){try{e.chart.timeScale().setVisibleRange(range)}catch{/* history window changed */}}
   oldBars.current=bars;e.redraw();
- },[bars,style,studies,replay]);
+ },[bars,style,studies,replay,syncGroup]);
  useEffect(()=>{const e=engine.current;if(!e)return;for(const l of e.lines)e.main.removePriceLine(l);e.lines=[];const overlays:Drawing[]=[];
   const addLine=(price:number,title:string,color:string)=>{if(Number.isFinite(price)&&price>0)e.lines.push(e.main.createPriceLine({price,title,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true}))};
   if(replay===null){
@@ -102,7 +149,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
    if(liveQuote!==null)addLine(liveQuote,quoteLabel,"#26a69a");
   }
   aiOverlay.current=overlays;e.redraw();
- },[data.zones,data.targets,data.structure,completed,showZones,showTargets,showStructure,showTrade,signal,liveQuote,quoteLabel,replay,style,studies]);
+ },[data.zones,data.targets,data.structure,completed,showZones,showTargets,showStructure,showTrade,signal,liveQuote,quoteLabel,replay,style,studies,syncGroup]);
  useEffect(()=>{if(!playing||replay===null||replay>=completed.length)return;const timer=window.setInterval(()=>setReplay(v=>v===null?null:Math.min(completed.length,v+1)),speed);return()=>window.clearInterval(timer)},[playing,replay,completed.length,speed]);
  const picked=selected===null?null:drawings[selected];
  function replace(next:Drawing[]){setUndo(v=>[...v.slice(-29),drawings]);setRedo([]);setDrawings(next);setPending([]);setEditAnchor(null)}
@@ -121,7 +168,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
  <div className="flex flex-wrap items-center gap-1.5 text-xs"><button className={toggle(showZones)} onClick={()=>setZones(v=>!v)}>ICT arrays</button><button className={toggle(showTargets)} onClick={()=>setTargets(v=>!v)}>Liquidity</button><button className={toggle(showStructure)} onClick={()=>setStructure(v=>!v)}>Structure</button><button className={toggle(showTrade)} onClick={()=>setTrade(v=>!v)}>Entry / SL / TP</button><button className={toggle(grid)} onClick={()=>setGrid(v=>!v)}>Grid</button><button className={toggle(magnet)} onClick={()=>setMagnet(v=>!v)}>Magnet</button><select className={btn} aria-label="Price scale" value={scale} onChange={e=>setScale(e.target.value as typeof scale)}><option value="linear">Linear</option><option value="log">Logarithmic</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select></div>
  <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">{shown&&<span>{shown.datetime.slice(0,16).replace("T"," ")} UTC · O {fmt(shown.open)} H {fmt(shown.high)} L {fmt(shown.low)} C {fmt(shown.close)}</span>}<span>{replay!==null?"HISTORICAL REPLAY":partial?"Provisional sampled candle":"Completed provider bars"} · {bars.length} bars</span></div>
  {replay!==null&&<div className="flex flex-wrap items-center gap-2 border border-border rounded p-2"><button className={btn} disabled={replay<=1} onClick={()=>setReplay(v=>Math.max(1,(v??1)-1))}>◀ Step</button><button className={btn} disabled={replay>=completed.length} onClick={()=>setPlaying(v=>!v)}>{playing&&replay<completed.length?"Pause":"Play"}</button><button className={btn} disabled={replay>=completed.length} onClick={()=>setReplay(v=>Math.min(completed.length,(v??1)+1))}>Step ▶</button><input aria-label="Replay position" type="range" min={1} max={completed.length} value={Math.min(replay,completed.length)} onChange={e=>{setPlaying(false);setReplay(Number(e.target.value));setHover(null)}} className="flex-1"/><select className={btn} aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.target.value))}><option value={1400}>0.5×</option><option value={700}>1×</option><option value={350}>2×</option><option value={175}>4×</option></select><span className="text-xs text-muted">AI overlays and live quote withheld in replay</span></div>}
- <div className="flex flex-col sm:flex-row gap-1.5"><div className="chart-tools grid grid-cols-7 content-start gap-1 rounded-lg border border-border bg-bg/40 p-1 sm:w-[76px] sm:shrink-0 sm:grid-cols-2" aria-label="Drawing tools">{toolList.map(([id,icon,name])=><button key={id} title={name} aria-label={name} aria-pressed={tool===id} className={toggle(tool===id)+" chart-tool-button"} onClick={()=>select(id)}>{icon}</button>)}<button className={toggle(stayDrawing)} aria-pressed={stayDrawing} title="Keep the current drawing tool selected after placement" onClick={()=>setStayDrawing(v=>!v)}>Stay</button><button className={toggle(hidden)} onClick={()=>setHidden(v=>!v)}>Hide</button><button className={btn} disabled={!undo.length} onClick={undoAction}>Undo</button><button className={btn} disabled={!redo.length} onClick={redoAction}>Redo</button></div><div className="min-w-0 flex-1 space-y-1"><div ref={host} className="w-full rounded-lg border border-border overflow-hidden" style={{height:expanded?"max(440px, calc(100dvh - 235px))":"clamp(400px, 65vh, 800px)"}}/>{!bars.length&&<p className="text-xs text-muted">No provider bars available. Enable or collect the corresponding native feed.</p>}<div className="flex flex-wrap items-center gap-2"><label className="text-xs">Ink <input aria-label="Drawing color" type="color" value={ink} onChange={e=>setInk(e.target.value)}/></label><select aria-label="Drawing width" className={btn} value={width} onChange={e=>setWidth(Number(e.target.value))}>{[1,2,3,4,5].map(x=><option key={x} value={x}>{x}px</option>)}</select><button className={toggle(dashed)} onClick={()=>setDashed(v=>!v)}>Dashed</button>{tool==="text"&&<input aria-label="Annotation text" maxLength={160} className={btn} placeholder="Annotation text" value={note} onChange={e=>setNote(e.target.value)}/>}<span className="text-xs text-muted">{tool==="cursor"?"Drag, pinch or scroll to navigate.":tool==="select"?(editAnchor!==null?"Click the new anchor location.":"Click an anchor or choose an object below."):pointsNeeded(tool)-pending.length+" anchor(s) remaining · "+(stayDrawing?"repeat mode":"single use")}</span></div>
+ <div className="flex flex-col sm:flex-row gap-1.5"><div className="chart-tools grid grid-cols-7 content-start gap-1 rounded-lg border border-border bg-bg/40 p-1 sm:w-[76px] sm:shrink-0 sm:grid-cols-2" aria-label="Drawing tools">{toolList.map(([id,icon,name])=><button key={id} title={name} aria-label={name} aria-pressed={tool===id} className={toggle(tool===id)+" chart-tool-button"} onClick={()=>select(id)}>{icon}</button>)}<button className={toggle(stayDrawing)} aria-pressed={stayDrawing} title="Keep the current drawing tool selected after placement" onClick={()=>setStayDrawing(v=>!v)}>Stay</button><button className={toggle(hidden)} onClick={()=>setHidden(v=>!v)}>Hide</button><button className={btn} disabled={!undo.length} onClick={undoAction}>Undo</button><button className={btn} disabled={!redo.length} onClick={redoAction}>Redo</button></div><div className="min-w-0 flex-1 space-y-1"><div ref={host} className="w-full rounded-lg border border-border overflow-hidden" style={{height:expanded?"max(440px, calc(100dvh - 235px))":"clamp(400px, 65vh, 800px)"}}/>{!bars.length&&<p className="text-xs text-muted">No provider bars available. Enable or collect the corresponding native feed.</p>}<div className="flex flex-wrap items-center gap-2"><label className="text-xs">Ink <input aria-label="Drawing color" type="color" value={ink} onChange={e=>setInk(e.target.value)}/></label><select aria-label="Drawing width" className={btn} value={width} onChange={e=>setWidth(Number(e.target.value))}>{[1,2,3,4,5].map(x=><option key={x} value={x}>{x}px</option>)}</select><button className={toggle(dashed)} onClick={()=>setDashed(v=>!v)}>Dashed</button>{tool==="text"&&<input aria-label="Annotation text" maxLength={160} className={btn} placeholder="Annotation text" value={note} onChange={e=>setNote(e.target.value)}/>}<span className="text-xs text-muted">{tool==="cursor"?"Drag, pinch or scroll to navigate.":tool==="select"?(editAnchor!==null?"Click the new anchor location.":"Select an object, then drag an unlocked anchor."):pointsNeeded(tool)-pending.length+" anchor(s) remaining · "+(stayDrawing?"repeat mode":"single use")}</span></div>
  <details className="rounded border border-border p-2"><summary className="text-xs cursor-pointer">Object tree · {drawings.length} drawings</summary><div className="flex flex-wrap gap-1 mt-2">{drawings.map((d,i)=><button key={i} className={toggle(selected===i)} onClick={()=>{setSelected(i);setTool("select")}}>{i+1} · {d.kind}{d.locked?" · locked":""}</button>)}</div>{picked&&<div className="flex flex-wrap items-center gap-2 mt-2"><button className={btn} onClick={()=>edit({locked:!picked.locked})}>{picked.locked?"Unlock":"Lock"}</button><button className={btn} disabled={picked.locked} onClick={()=>edit({color:ink,width,dashed,...(picked.kind==="text"?{text:note||picked.text}:{})})}>Apply style</button><button className={btn} disabled={picked.locked} onClick={()=>{replace([...drawings.slice(-199),{...picked,locked:false}]);setSelected(null)}}>Duplicate</button>{(["a","b","c"] as const).map((a,i)=>picked[a]&&<button key={a} className={toggle(editAnchor===i)} disabled={picked.locked} onClick={()=>{setTool("select");setEditAnchor(i)}}>Move anchor {i+1}</button>)}<button className={btn} disabled={picked.locked} onClick={deleteSelected}>Delete selected</button></div>}<button className={btn+" mt-2"} disabled={!drawings.some(d=>!d.locked)} onClick={()=>{replace(drawings.filter(d=>d.locked));setSelected(null)}}>Clear unlocked drawings</button></details>
  </div></div>
  <div className="flex flex-wrap gap-1.5"><button className={btn} onClick={fit}>Fit history</button><button className={btn} onClick={()=>{setReplay(null);setPlaying(false);engine.current?.chart.timeScale().scrollToRealTime()}}>Go live</button><button className={btn} onClick={()=>engine.current?.chart.priceScale("right").applyOptions({autoScale:true})}>Auto price</button><input className={btn} aria-label="Go to date" type="date" value={date} onChange={e=>setDate(e.target.value)}/><button className={btn} disabled={!date} onClick={()=>{const i=bars.findIndex(b=>b.datetime.slice(0,10)>=date);if(i>=0)engine.current?.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,i-35),to:i+35} as LogicalRange)}}>Go to</button><button className={btn} onClick={exportCsv}>CSV</button></div>

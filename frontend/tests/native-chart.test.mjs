@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeBars,heikin,average,computeStudy,studyNames} from "../src/app/ict-workspace/chartStudies.ts";
-import {pointsNeeded,nearestAnchor,advancePlacement,toolList} from "../src/app/ict-workspace/chartDrawings.ts";
+import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor} from "../src/app/ict-workspace/chartDrawings.ts";
 const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
 test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
  const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
@@ -53,4 +53,13 @@ test("repeat drawing is explicit and invalid position does not disarm",()=>{
  const a={date:bars[0].datetime,price:100},b={date:bars[1].datetime,price:90},c={date:bars[2].datetime,price:80};
  assert.equal(advancePlacement("level",[],a,true).tool,"level");
  assert.deepEqual(advancePlacement("position",[a,b],c,false),{tool:"position",pending:[],completed:null});
+});
+
+test("anchor relocation rejects locked and invalid positions",()=>{
+ const a={date:bars[0].datetime,price:100},b={date:bars[1].datetime,price:90},c={date:bars[2].datetime,price:120};
+ const d={kind:"position",a,b,c};
+ assert.equal(relocateAnchor(d,2,{...c,price:80}),null);
+ assert.equal(relocateAnchor({...d,locked:true},1,b),null);
+ assert.equal(relocateAnchor(d,1,{...b,price:95}).b.price,95);
+ assert.equal(d.b.price,90);
 });
