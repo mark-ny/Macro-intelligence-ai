@@ -10,7 +10,7 @@ ALLOWED={"connected","idle","reconnecting","retry_wait","operator_action_require
 # One row per UTC day per source, updated only by scheduled refresh. Keep
 # 24 sampled hours, no provider responses, account identifiers or credentials.
 def scope(provider):
-    if provider=="tickerall":return feed.dataset(),feed.symbols()[0] if feed.symbols() else None
+    if provider=="tickerall" and feed.configured():return feed.dataset(),feed.symbols()[0] if feed.symbols() else None
     from app.services import marginpad_service as mp
     if provider=="marginpad" and mp.enabled():return mp.dataset(),mp.symbol()
     return None,None
