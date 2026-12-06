@@ -78,6 +78,10 @@ async def handle_command(update,background=None):
     dest=msg.get("chat") or {};sender=msg.get("from") or {}
     if not isinstance(dest,dict) or not isinstance(sender,dict):return {"ok":True}
     if dest.get("type")!="private" or str(dest.get("id"))!=chat or str(sender.get("id"))!=chat:return {"ok":True}
+    if isinstance(msg.get("voice"),dict):
+        from app.services import telegram_voice
+        await telegram_voice.accept(uid,token,chat,msg["voice"],background)
+        return {"ok":True}
     cmd=msg.get("text")
     if not isinstance(cmd,str) or not cmd.strip() or len(cmd)>2000:return {"ok":True}
     cmd=cmd.strip()
