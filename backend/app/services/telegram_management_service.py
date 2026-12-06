@@ -63,7 +63,9 @@ async def handle_command(update,background=None):
     msg=update.get("message");uid=update.get("update_id")
     callback=update.get("callback_query")
     if isinstance(callback,dict):
-        source=callback.get("message") or {};sender=callback.get("from") or {};dest=source.get("chat") or {}
+        source=callback.get("message") or {};sender=callback.get("from") or {}
+        if not isinstance(source,dict):return {"ok":True}
+        dest=source.get("chat") or {}
         command=callback.get("data");cid=callback.get("id")
         allowed={"/gold","/nasdaq","/learning","/calendar","/sessions","/alerts","/settings","/setups","/review","/journal","/agents","/menu"}
         if not isinstance(sender,dict) or not isinstance(dest,dict) or dest.get("type")!="private" or str(dest.get("id"))!=chat or str(sender.get("id"))!=chat or not isinstance(command,str) or command not in allowed or not isinstance(cid,str) or not 1<=len(cid)<=128:return {"ok":True}
