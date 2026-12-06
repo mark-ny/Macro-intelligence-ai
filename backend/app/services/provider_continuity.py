@@ -95,3 +95,20 @@ def stored_spot_reference(as_of):
     from app.database import get_supabase
     rows=get_supabase().table("market_prices").select("date,close").eq("asset","XAUUSD").lt("date",as_of.date().isoformat()).order("date",desc=True).limit(30).execute().data
     return daily_spot_reference(rows,as_of)
+
+
+def daily_discrepancy(broker_bars,spot,as_of):
+    """Date-matched display diagnostic, NOT synchronized quotes or failover."""
+    if spot.get("state") not in ("daily_reference","stale_reference"):return {"state":"no_independent_reference","equivalent_feed_verified":False}
+    rows=[]
+    for bar in broker_bars[-30:]:
+        try:
+            stamp=native.parse(bar["datetime"]);close=native.finite(bar["close"])
+            # Coarse daily broker completion buffer; never compare a forming day.
+            if stamp.date().isoformat()==spot["date"] and stamp+timedelta(days=3)<=as_of and close>0:rows.append(close)
+        except (KeyError,TypeError,ValueError,AttributeError,native.FeedError):continue
+    if len(rows)!=1:return {"state":"no_unambiguous_completed_date_match","equivalent_feed_verified":False}
+    reference=native.finite(spot["close"])
+    if reference<=0:return {"state":"invalid_reference","equivalent_feed_verified":False}
+    gap=100*(rows[0]/reference-1)
+    return {"state":"review_difference" if abs(gap)>=.5 else "date_matched_reference","date":spot["date"],"broker_close":rows[0],"spot_close":reference,"difference_pct":gap,"review_threshold_pct":.5,"session_alignment_verified":False,"equivalent_feed_verified":False,"display_only":True,"can_mix_training_datasets":False}
