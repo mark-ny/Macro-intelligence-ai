@@ -85,7 +85,7 @@ function getServerSnapshot() {
   return initial;
 }
 
-async function sendMessage(text: string,mode:"quick"|"research"="research",stream=false) {
+async function sendMessage(text: string,mode:"quick"|"research"="research",stream=false,voice?:{signal:AbortSignal;userId:string}):Promise<string|undefined> {
   initialize();
   await authReady;
   const trimmed = text.trim();
@@ -96,11 +96,13 @@ async function sendMessage(text: string,mode:"quick"|"research"="research",strea
   }
   const {data:{session}}=await createClient().auth.getSession();
   applySession(session);
-  if(state.loading)return;
+  if(state.loading||voice&&(voice.signal.aborted||session?.user.id!==voice.userId||session.user.app_metadata?.macro_admin!==true))return;
   const privateMode=scope.startsWith("admin:")&&!!session;
   const id = ++requestId;
   const controller = new AbortController();
   activeRequest = controller;
+  const abortVoice=()=>controller.abort();
+  voice?.signal.addEventListener("abort",abortVoice,{once:true});
   const userMessage: ChatMessage = { role: "user", content: trimmed };
   const next = [...state.messages, userMessage].slice(-MAX_STORED_MESSAGES);
   publish({ messages: next, loading: true, error: null,draft:"" }, true);
@@ -142,7 +144,8 @@ async function sendMessage(text: string,mode:"quick"|"research"="research",strea
           }
         }
         if(!complete||!draft.trim())throw Error("Incomplete streamed response");
-        if(id===requestId)publish({messages:[...state.messages,{role:"assistant" as const,content:draft+(truncated?"\n\n[Response reached its output limit.]":"")}].slice(-MAX_STORED_MESSAGES),draft:""},true);
+        const reply=draft+(truncated?"\n\n[Response reached its output limit.]":"");
+        if(id===requestId&&!controller.signal.aborted){publish({messages:[...state.messages,{role:"assistant" as const,content:reply}].slice(-MAX_STORED_MESSAGES),draft:""},true);return reply}
       }finally{await reader.cancel().catch(()=>{})}
       return;
     }
@@ -152,10 +155,13 @@ async function sendMessage(text: string,mode:"quick"|"research"="research",strea
       throw new Error("Invalid assistant response");
     }
     const assistantMessage: ChatMessage = { role: "assistant", content: data.reply };
+    if(controller.signal.aborted)return;
     publish({ messages: [...state.messages, assistantMessage].slice(-MAX_STORED_MESSAGES) }, true);
+    return assistantMessage.content;
   } catch {
-    if (id === requestId) publish({ error: "Couldn't reach the assistant — check your connection." });
+    if (id === requestId&&!controller.signal.aborted) publish({ error: "Couldn't reach the assistant — check your connection." });
   } finally {
+    voice?.signal.removeEventListener("abort",abortVoice);
     if (id === requestId) {
       activeRequest = null;
       publish({ loading: false,draft:"" });
@@ -176,9 +182,16 @@ function replaceConversation(messages:ChatMessage[]){
  publish({messages:messages.filter(m=>(m.role==="user"||m.role==="assistant")&&typeof m.content==="string").slice(-MAX_STORED_MESSAGES),loading:false,error:null,draft:""},scope==="public");
 }
 
+async function getVoiceReply(userId:string):Promise<string>{
+ initialize();await authReady;
+ const {data:{session}}=await createClient().auth.getSession();applySession(session);
+ if(!session||session.user.id!==userId||scope!=="admin:"+userId)return "";
+ return [...state.messages].reverse().find(m=>m.role==="assistant")?.content??"";
+}
+
 /** Shared browser conversation for the widget and full assistant, with a
  * stable server snapshot for hydration and no effect-driven state updates. */
 export function useChat() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return { ...snapshot, sendMessage, clearConversation, replaceConversation };
+  return { ...snapshot, sendMessage, clearConversation, replaceConversation, getVoiceReply };
 }

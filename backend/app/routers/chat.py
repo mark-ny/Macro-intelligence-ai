@@ -178,3 +178,35 @@ async def public_stream(request:ChatRequest,http_request:Request):
 @router.post("/admin/stream",dependencies=[Depends(verify_admin)])
 async def private_stream(request:ChatRequest,http_request:Request):
     return stream_response(request,http_request,True)
+
+
+class SpeechRequest(BaseModel):
+    text:str=Field(min_length=1,max_length=1000)
+
+@router.post("/admin/voice/transcribe",dependencies=[Depends(verify_admin)])
+async def website_transcribe(request:Request):
+    from app.services import telegram_voice
+    _check_rate_limit(request.client.host if request.client else "unknown")
+    mime=request.headers.get("content-type","").split(";",1)[0].strip().lower()
+    fmt={"audio/ogg":"ogg","audio/webm":"webm","audio/wav":"wav","audio/x-wav":"wav"}.get(mime)
+    if not fmt:raise HTTPException(415,"Unsupported audio format")
+    audio=await request.body()
+    if len(audio)>240000:raise HTTPException(413,"Recording too large")
+    try:return {"text":await telegram_voice.transcribe_audio(audio,fmt)}
+    except ValueError:raise HTTPException(400,"No usable recording or transcript") from None
+    except chat_service.ChatRateLimited:raise HTTPException(429,"Shared AI quota reached") from None
+    except chat_service.ChatNotConfigured:raise HTTPException(503,"Voice provider not configured") from None
+    except Exception:raise HTTPException(502,"Transcription temporarily unavailable") from None
+
+@router.post("/admin/voice/speak",dependencies=[Depends(verify_admin)])
+async def website_speak(request:SpeechRequest,http_request:Request):
+    from fastapi.responses import Response
+    from app.services import telegram_voice
+    _check_rate_limit(http_request.client.host if http_request.client else "unknown")
+    try:
+        audio=await telegram_voice.synthesize(request.text)
+        return Response(audio,media_type="audio/mpeg",headers={"Cache-Control":"no-store"})
+    except ValueError:raise HTTPException(400,"Invalid speech text") from None
+    except chat_service.ChatRateLimited:raise HTTPException(429,"Shared AI quota reached") from None
+    except chat_service.ChatNotConfigured:raise HTTPException(503,"Configured speech voice required") from None
+    except Exception:raise HTTPException(502,"Speech temporarily unavailable") from None

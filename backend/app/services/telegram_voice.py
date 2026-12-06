@@ -33,28 +33,49 @@ async def transcribe(token,v):
         data=res.json();path=(data.get("result") or {}).get("file_path")
         if data.get("ok") is not True or not isinstance(path,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+",path) or ".." in path:raise ValueError("Voice file unavailable")
         audio=await bounded(client,"https://api.telegram.org/file/bot"+token+"/"+path,MAX_AUDIO)
-        if not audio.startswith(b"OggS"):raise ValueError("Unsupported audio")
-        await asyncio.to_thread(chat_service._reserve_request,s)
-        res=await client.post(API+"/audio/transcriptions",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":STT,"input_audio":{"data":base64.b64encode(audio).decode("ascii"),"format":"ogg"},"response_format":"json"})
+        return await transcribe_audio(audio,"ogg")
+
+def audio_format(audio,mime):
+    if not isinstance(audio,bytes) or not 1<=len(audio)<=MAX_AUDIO:raise ValueError("Invalid audio size")
+    if mime=="ogg" and audio.startswith(b"OggS"):return "ogg"
+    if mime=="webm" and audio.startswith(b"\x1a\x45\xdf\xa3"):return "webm"
+    if mime=="wav" and audio[:4]==b"RIFF" and audio[8:12]==b"WAVE":return "wav"
+    raise ValueError("Invalid audio format")
+
+async def transcribe_audio(audio,mime):
+    fmt=audio_format(audio,mime)
+    s=get_settings()
+    if not s.openrouter_api_key.strip() or s.openrouter_api_key.strip()=="REPLACE_ME":raise chat_service.ChatNotConfigured()
+    await asyncio.to_thread(chat_service._reserve_request,s)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(35,connect=5),follow_redirects=False) as client:
+        res=await client.post(API+"/audio/transcriptions",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":STT,"input_audio":{"data":base64.b64encode(audio).decode("ascii"),"format":fmt},"response_format":"json"})
         if res.status_code==429:raise chat_service.ChatRateLimited()
-        if res.status_code!=200:raise ValueError("Free transcription provider unavailable")
+        if res.status_code!=200:raise RuntimeError("Free transcription provider unavailable")
         text=res.json().get("text")
-        if not isinstance(text,str) or not 1<=len(text.strip())<=2000:raise ValueError("Transcription unavailable or too long")
+        if not isinstance(text,str) or not 1<=len(text.strip())<=2000:raise ValueError("No usable transcript")
         return text.strip()
 
-async def speak(token,chat,text):
+async def synthesize(text):
     s=get_settings();voice=s.telegram_tts_voice.strip()
-    if not voice or len(voice)>128:return False
+    if not voice or len(voice)>128 or not s.openrouter_api_key.strip() or s.openrouter_api_key.strip()=="REPLACE_ME":raise chat_service.ChatNotConfigured()
+    if not isinstance(text,str) or not 1<=len(text.strip())<=1000:raise ValueError("Invalid speech text")
     await asyncio.to_thread(chat_service._reserve_request,s)
     async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=5),follow_redirects=False) as client:
-        async with client.stream("POST",API+"/audio/speech",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":TTS,"voice":voice,"input":text[:1000],"response_format":"mp3"}) as res:
-            if res.status_code!=200:return False
+        async with client.stream("POST",API+"/audio/speech",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":TTS,"voice":voice,"input":text,"response_format":"mp3"}) as res:
+            if res.status_code==429:raise chat_service.ChatRateLimited()
+            if res.status_code!=200:raise RuntimeError("Free speech provider unavailable")
             data=bytearray()
             async for chunk in res.aiter_bytes():
                 data.extend(chunk)
-                if len(data)>MAX_AUDIO:return False
-        if not data or not (data[:3]==b"ID3" or len(data)>2 and data[0]==255 and data[1]&224==224):return False
-        res=await client.post("https://api.telegram.org/bot"+token+"/sendVoice",data={"chat_id":chat,"caption":"AI-generated spoken summary; full text above."},files={"voice":("research.mp3",bytes(data),"audio/mpeg")})
+                if len(data)>MAX_AUDIO:raise RuntimeError("Speech exceeds output limit")
+        if not data or not (data[:3]==b"ID3" or len(data)>2 and data[0]==255 and data[1]&224==224):raise RuntimeError("Invalid speech audio")
+        return bytes(data)
+
+async def speak(token,chat,text):
+    try:audio=await synthesize(text[:1000])
+    except Exception:return False
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=5),follow_redirects=False) as client:
+        res=await client.post("https://api.telegram.org/bot"+token+"/sendVoice",data={"chat_id":chat,"caption":"AI-generated spoken summary; full text above."},files={"voice":("research.mp3",audio,"audio/mpeg")})
         return res.status_code==200 and res.json().get("ok") is True
 
 async def accept(uid,token,chat,voice,background):
