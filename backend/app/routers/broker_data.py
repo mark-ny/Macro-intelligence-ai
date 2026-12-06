@@ -229,7 +229,11 @@ async def provider_quality():
                 results.append({"timeframe":frame,**continuity.quality_report("marginpad",mp.symbol(),bars,feed.FRAMES[frame],feed.now())})
         try:spot=continuity.stored_spot_reference(feed.now())
         except Exception:spot=continuity.daily_spot_reference([],feed.now())
-        return {"reports":results,"spot_reference":spot,"cme_nq_verified":False,"live_failover_enabled":False}
+        discrepancy={"state":"unavailable","equivalent_feed_verified":False}
+        if feed.configured() and get_settings().tickerall_gold_symbol.strip() in feed.symbols():
+            try:discrepancy=continuity.daily_discrepancy(feed.history(get_settings().tickerall_gold_symbol.strip(),"D1")["bars"],spot,feed.now())
+            except Exception:pass
+        return {"reports":results,"spot_reference":spot,"daily_discrepancy":discrepancy,"cme_nq_verified":False,"live_failover_enabled":False}
     return await asyncio.to_thread(load)
 
 
