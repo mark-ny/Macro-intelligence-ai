@@ -101,3 +101,17 @@ async def chart_image(request:Request):
     except chat_service.ChatRateLimited:raise HTTPException(429,"AI request quota reached") from None
     except chat_service.ChatNotConfigured:raise HTTPException(503,"Configured free vision model required") from None
     except Exception:raise HTTPException(502,"Screenshot analysis unavailable") from None
+
+
+@router.get("/admin/quota",dependencies=[Depends(verify_admin)])
+async def quota():
+    from datetime import datetime,timezone,timedelta
+    import asyncio
+    from app.config import get_settings
+    from app.database import get_supabase
+    now=datetime.now(timezone.utc);s=get_settings()
+    def read():
+        rows=get_supabase().table("openrouter_request_events").select("requested_at").gt("requested_at",(now-timedelta(days=1)).isoformat()).order("requested_at",desc=True).limit(100).execute().data
+        recent=sum(datetime.fromisoformat(x["requested_at"].replace("Z","+00:00"))>now-timedelta(minutes=1) for x in rows)
+        return {"reserved_last_24h":len(rows),"limit_24h":max(0,min(50,s.openrouter_requests_per_day)),"reserved_last_minute":recent,"limit_minute":max(0,min(20,s.openrouter_requests_per_minute)),"checked_at":now.isoformat(),"methodology":"Shared internal request reservations, not OpenRouter's remaining provider quota."}
+    return await asyncio.to_thread(read)
