@@ -8,7 +8,6 @@ from app.services import marginpad_service as mp,marginpad_learning as learning
 from app.services.continuous_learning_service import digest
 from app.database import get_supabase
 from app.config import get_settings
-from math import isfinite
 import numpy as np
 from app.services.intraday_learning_service import SHAPE
 
@@ -36,6 +35,10 @@ def valid_model(version):
 
 def shadow(active,retired):
     from app.services import marginpad_validation as v
+    prior=v.attempts("version").order("frozen_at").limit(366).execute().data
+    for item in prior:
+        version=item["version"]
+        if version!=active and version not in retired and valid_model(version):return version
     rows=learning.cohorts("id").limit(8).execute().data
     for row in rows:
         version=v.PREFIX+str(row["id"])
