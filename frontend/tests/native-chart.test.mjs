@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeBars,heikin,average,computeStudy,studyNames} from "../src/app/ict-workspace/chartStudies.ts";
-import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor} from "../src/app/ict-workspace/chartDrawings.ts";
+import {normalizeBars,heikin,average,computeStudy,studyNames,validStudy,parseFormula} from "../src/app/ict-workspace/chartStudies.ts";
+import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor,sanitizeDrawings,validLevels} from "../src/app/ict-workspace/chartDrawings.ts";
 const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
 test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
  const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
@@ -35,7 +35,7 @@ test("drawing anchors are individually addressable",()=>{
 
 
 test("each drawing tool completes once then returns to crosshair",()=>{
- const points=[{date:bars[0].datetime,price:100},{date:bars[1].datetime,price:90},{date:bars[2].datetime,price:120}];
+ const points=[{date:bars[0].datetime,price:100},{date:bars[1].datetime,price:90},{date:bars[2].datetime,price:120},...bars.slice(3,6).map(b=>({date:b.datetime,price:b.close}))];
  for(const [id] of toolList){
   const n=pointsNeeded(id);if(!n)continue;
   let state={tool:id,pending:[],completed:null};
@@ -62,4 +62,42 @@ test("anchor relocation rejects locked and invalid positions",()=>{
  assert.equal(relocateAnchor({...d,locked:true},1,b),null);
  assert.equal(relocateAnchor(d,1,{...b,price:95}).b.price,95);
  assert.equal(d.b.price,90);
+});
+
+import {syntheticMarks,advancePriceRule} from "../src/app/ict-workspace/chartExtras.ts";
+test("custom formula grammar is bounded and causal",()=>{
+ assert.equal(parseFormula("fetch('https://example.test')"),null);
+ assert.equal(parseFormula("EMA(close, 999)"),null);
+ assert.equal(parseFormula("EMA(close, 20); alert(1)"),null);
+ const config={id:"Custom",period:20,color:"#abcdef",formula:"SMA(hl2, 5) * 2 - 1",pane:false};
+ assert.ok(validStudy(config));
+ const plot=computeStudy(bars,config)[0];
+ assert.equal(plot.pane,false);
+ assert.deepEqual(plot.values.slice(0,20),computeStudy(bars.slice(0,20),config)[0].values);
+ assert.equal(validStudy({...config,formula:"eval(close)"}),false);
+ assert.equal(validStudy({id:"MACD",period:20,color:"#abcdef",fast:30,slow:20}),false);
+});
+test("wave anchor serialization and custom ratio bounds",()=>{
+ const points=bars.slice(0,6).map(b=>({date:b.datetime,price:b.close}));
+ const wave={kind:"waveimpulse",a:points[0],b:points[1],c:points[2],extra:points.slice(3)};
+ assert.equal(sanitizeDrawings([wave]).length,1);
+ assert.equal(relocateAnchor(wave,5,{...points[5],price:123}).extra[2].price,123);
+ assert.deepEqual(sanitizeDrawings([{...wave,extra:[]}]),[]);
+ assert.deepEqual(validLevels([1,0,.5,1]),[0,.5,1]);
+ assert.equal(validLevels([Infinity]),undefined);
+});
+test("synthetic close-only marks are causal and do not fabricate intra-bar paths",()=>{
+ for(const kind of ["renko","range","kagi","pointfigure"]){
+  const full=syntheticMarks(bars,kind,2),prefix=syntheticMarks(bars.slice(0,40),kind,2);
+  assert.deepEqual(full.filter(m=>m.date<=bars[39].datetime),prefix);
+  assert.ok(full.every(m=>m.units>0));
+ }
+ assert.deepEqual(syntheticMarks(bars,"renko",0),[]);
+});
+test("local crossing alerts are one shot and reject stale observations",()=>{
+ const rule={id:"one",level:105,direction:"above",created:1,lastAt:1,lastPrice:100};
+ assert.equal(advancePriceRule(rule,110,1),rule);
+ const next=advancePriceRule(rule,106,2);
+ assert.equal(next.triggeredAt,2);
+ assert.equal(advancePriceRule(next,110,3),next);
 });
