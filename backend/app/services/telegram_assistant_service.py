@@ -12,6 +12,7 @@ HITS=deque()
 HISTORY=[]
 SCOPE=None
 LAST=0.
+LAST_LINKED=None
 def claim(key):
     return bool(get_supabase().table("telegram_alert_deliveries").upsert(
         {"alert_key":key,"asset":"TEST","payload":{"kind":"assistant_reply"},"status":"sending"},
@@ -27,7 +28,7 @@ def briefing(text):
     return "MACRO INTELLIGENCE AI\nResearch assistant\n────────────────────\n\n"+s[:3800]
 
 async def answer(key,token,chat,question,spoken=False):
-    global SCOPE,LAST
+    global SCOPE,LAST,LAST_LINKED
     spoken_reply=None
     if LOCK.locked():
         body=briefing("An analysis is in progress. Please send your question again after the current response.")
@@ -49,7 +50,10 @@ async def answer(key,token,chat,question,spoken=False):
                 if saved.get("linked_user"):
                     linked_user=saved["linked_user"];linked_revision=revision
                     HISTORY[:]=saved["history"][-12:] if saved["memory"] else []
-            except Exception:pass
+                elif LAST_LINKED is not None:HISTORY.clear()
+                LAST_LINKED=linked_user
+            except Exception:
+                if LAST_LINKED is not None:HISTORY.clear()
             LAST=t
             if question=="/clear":
                 HISTORY.clear()
@@ -74,7 +78,7 @@ async def answer(key,token,chat,question,spoken=False):
                             from app.services import telegram_research_state as store
                             if linked_user:
                                 from app.services import assistant_link
-                                await asyncio.to_thread(assistant_link.publish,linked_user,linked_revision,[{"role":m["role"],"content":m["content"][:2000]} for m in HISTORY[-12:]])
+                                if not await asyncio.to_thread(assistant_link.publish,linked_user,linked_revision,[{"role":m["role"],"content":m["content"][:2000]} for m in HISTORY[-12:]]):body+="\n\nShared history changed during this reply; reload the shared thread."
                             else:await asyncio.to_thread(store.persist_history,scope,HISTORY)
                         except Exception:pass
                     except chat_service.ChatNotConfigured:body=briefing("Assistant unavailable. The server AI configuration needs attention.")
