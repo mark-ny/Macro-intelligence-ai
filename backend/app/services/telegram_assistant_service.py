@@ -40,6 +40,15 @@ async def answer(key,token,chat,question):
                     _,saved=await asyncio.to_thread(store.load,scope)
                     if saved["memory"]:HISTORY.extend(saved["history"][-12:])
                 except Exception:pass
+            # Refresh linked history on each turn; use revision guard for writes.
+            linked_revision=None;linked_user=None
+            try:
+                from app.services import telegram_research_state as store
+                revision,saved=await asyncio.to_thread(store.load,scope)
+                if saved.get("linked_user"):
+                    linked_user=saved["linked_user"];linked_revision=revision
+                    HISTORY[:]=saved["history"][-12:] if saved["memory"] else []
+            except Exception:pass
             LAST=t
             if question=="/clear":
                 HISTORY.clear()
@@ -61,7 +70,10 @@ async def answer(key,token,chat,question):
                         HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
                         try:
                             from app.services import telegram_research_state as store
-                            await asyncio.to_thread(store.persist_history,scope,HISTORY)
+                            if linked_user:
+                                from app.services import assistant_link
+                                await asyncio.to_thread(assistant_link.publish,linked_user,linked_revision,[{"role":m["role"],"content":m["content"][:2000]} for m in HISTORY[-12:]])
+                            else:await asyncio.to_thread(store.persist_history,scope,HISTORY)
                         except Exception:pass
                     except chat_service.ChatNotConfigured:body=briefing("Assistant unavailable. The server AI configuration needs attention.")
                     except chat_service.ChatRateLimited:body=briefing("Assistant quota reached. Existing market reports remain available through /status and /signals.")
