@@ -26,8 +26,9 @@ def briefing(text):
     s=text.strip().replace("\r\n","\n")
     return "MACRO INTELLIGENCE AI\nResearch assistant\n────────────────────\n\n"+s[:3800]
 
-async def answer(key,token,chat,question):
+async def answer(key,token,chat,question,spoken=False):
     global SCOPE,LAST
+    spoken_reply=None
     if LOCK.locked():
         body=briefing("An analysis is in progress. Please send your question again after the current response.")
     else:
@@ -67,6 +68,7 @@ async def answer(key,token,chat,question):
                     try:
                         reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-10:],message],private=True),timeout=55)
                         body=briefing(reply)
+                        spoken_reply=reply
                         HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
                         try:
                             from app.services import telegram_research_state as store
@@ -81,6 +83,11 @@ async def answer(key,token,chat,question):
                     except Exception:body=briefing("Analysis temporarily unavailable. No current market conclusions can be verified.")
     status,error,mid=await telegram_send(token,chat,body)
     await asyncio.to_thread(finish,key,status,error,mid)
+    if spoken and spoken_reply and status=="sent":
+        try:
+            from app.services import telegram_voice
+            await telegram_voice.speak(token,chat,spoken_reply)
+        except Exception:pass
 
 async def accept(update_id,token,chat,question,background=None):
     if not isinstance(question,str) or not 1<=len(question.strip())<=2000:return
