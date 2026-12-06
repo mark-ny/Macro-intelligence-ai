@@ -59,6 +59,10 @@ async def quote_stream(request:Request):
 @router.post("/refresh",dependencies=[Depends(verify_refresh_token)])
 async def refresh():
     result=await feed.scheduled()
+    if feed.configured():
+        from app.services import provider_health_history as health
+        try:await asyncio.to_thread(health.sample,"tickerall",result,feed.now())
+        except Exception:result["health_history"]="persistence_unavailable"
     recovery=result.get("recovery",{})
     if recovery.get("state")=="operator_action_required":
         # Durable daily dedup; never include credentials or raw upstream text.
@@ -255,3 +259,8 @@ async def reconnect():
 async def learning_progress(provider:Literal["tickerall","marginpad"]="tickerall"):
     from app.services import native_learning_progress as service
     return await asyncio.to_thread(service.report,provider)
+
+@router.get("/admin/provider-health",dependencies=[Depends(verify_admin)])
+async def provider_health(provider:Literal["tickerall","marginpad"]="tickerall"):
+    from app.services import provider_health_history as health
+    return await asyncio.to_thread(health.report,provider,feed.now())
