@@ -68,7 +68,23 @@ async def handle_command(update,background=None):
     cmd=msg.get("text")
     if not isinstance(cmd,str) or not cmd.strip() or len(cmd)>2000:return {"ok":True}
     cmd=cmd.strip()
-    if cmd=="/start":cmd="/help"
+    from app.services import telegram_research_commands as research
+    if cmd=="/start":cmd="/menu"
+    if cmd.split(" ",1)[0] in research.COMMANDS:
+        from app.services import telegram_assistant_service as assistant
+        key="research-command:"+destination_hash(token,chat)[:16]+":"+str(uid)
+        if not await asyncio.to_thread(assistant.claim,key):return {"ok":True}
+        async def execute():
+            from app.services.telegram_alert_service import telegram_send
+            try:body=await asyncio.wait_for(research.run(cmd,uid,token,chat),timeout=45)
+            except ValueError as exc:body=str(exc)[:300]
+            except Exception:body="Research command unavailable. Check configuration or try again later."
+            message="MACRO INTELLIGENCE AI\nPrivate research desk\n\n"+body[:3700]
+            status,error,mid=await telegram_send(token,chat,message,research.MENU) if cmd=="/menu" else await telegram_send(token,chat,message)
+            await asyncio.to_thread(assistant.finish,key,status,error,mid)
+        if background is not None:background.add_task(execute)
+        else:await execute()
+        return {"ok":True}
     if cmd not in ("/signals","/bias","/performance","/status","/help","/ask"):
         from app.services import telegram_assistant_service as assistant
         question=cmd[5:].strip() if cmd.startswith("/ask ") else cmd
@@ -102,7 +118,7 @@ async def handle_command(update,background=None):
             last=(r.get("completed_m15") or [{}])[-1]
             lines.append(name+"\n  Last completed M15: "+str(last.get("datetime","unavailable"))+"\n  Learning: "+str((r.get("learning") or {}).get("state",r.get("state","unavailable"))))
         body="SYSTEM STATUS\n\n"+"\n\n".join(lines)+"\n\nResearch only; no live orders. Check the web terminal for detailed evidence."
-    else:body="RESEARCH DESK\n\nAsk a market question in plain language or /ask <question>.\n\n/signals — tracked opportunities\n/bias — dated price bias\n/performance — observation counts\n/status — provider and learning state\n/clear — clear Telegram conversation\n/help — commands"
+    else:body="RESEARCH DESK\n\nAsk a market question in plain language or /ask <question>.\n\n/signals — tracked opportunities\n/bias — dated price bias\n/performance — observation counts\n/status — provider and learning state\n/clear — clear Telegram conversation\n/menu — interactive research controls\\n/help — commands"
     await deliver(key,"TEST",{"kind":"command","command":cmd},"MACRO INTELLIGENCE AI\nPrivate research desk\n────────────────────\n\n"+body,token,chat)
     return {"ok":True}
 
