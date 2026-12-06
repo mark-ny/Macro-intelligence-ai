@@ -68,7 +68,7 @@ async def accept(uid,token,chat,voice,background):
                 raise ValueError("Voice is disabled. /voice on consents to sending voice recordings to the free OpenRouter transcription provider; server activation is also required.")
             text=await transcribe(token,voice)
         except Exception as exc:
-            body=str(exc)[:300] if isinstance(exc,ValueError) else "Voice transcription unavailable. Send a text question instead."
+            body="Voice transcription unavailable. Enable /voice on and server activation, then send an Ogg/Opus note up to 45 seconds and 1 MB, or ask in text."
             status,error,mid=await telegram_send(token,chat,body)
             await asyncio.to_thread(assistant.finish,key,status,error,mid);return
         # Transcripts are questions only, never interpreted as mutation commands.
