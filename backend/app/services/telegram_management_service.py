@@ -76,7 +76,15 @@ async def handle_command(update,background=None):
         if not await asyncio.to_thread(assistant.claim,key):return {"ok":True}
         async def execute():
             from app.services.telegram_alert_service import telegram_send
-            try:body=await asyncio.wait_for(research.run(cmd,uid,token,chat),timeout=45)
+            try:
+                if cmd.split(" ",1)[0]=="/chart":
+                    from app.services import telegram_chart_snapshot as chart,assistant_research
+                    asset=assistant_research.asset_name(cmd.partition(" ")[2].strip() or "gold")
+                    if not asset:raise ValueError("Choose /chart gold or /chart nasdaq.")
+                    status,error,mid=await asyncio.wait_for(chart.send(token,chat,asset),timeout=35)
+                    await asyncio.to_thread(assistant.finish,key,status,error,mid)
+                    return
+                body=await asyncio.wait_for(research.run(cmd,uid,token,chat),timeout=45)
             except ValueError as exc:body=str(exc)[:300]
             except Exception:body="Research command unavailable. Check configuration or try again later."
             message="MACRO INTELLIGENCE AI\nPrivate research desk\n\n"+body[:3700]
