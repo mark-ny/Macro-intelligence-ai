@@ -1,12 +1,11 @@
 """Private bot data, service-role-only; compare-and-set prevents lost updates."""
 from datetime import datetime,timezone,timedelta
 from math import isfinite
-from copy import deepcopy
 from app.database import get_supabase
 from app.services.signal_lifecycle_service import destination_hash
 from app.services import assistant_research as research
 
-def default():return {"watchlist":list(research.ASSETS),"briefings":False,"quiet":None,"memory":False,"history":[],"alerts":[],"journal":[],"last_brief":{}}
+def default():return {"watchlist":list(research.ASSETS),"briefings":False,"eventreminders":False,"marketwatch":False,"quiet":None,"memory":False,"history":[],"alerts":[],"journal":[],"last_brief":{}}
 def load(scope):
     rows=get_supabase().table("telegram_research_state").select("revision,state").eq("destination_hash",scope).limit(1).execute().data
     return (rows[0]["revision"],{**default(),**rows[0]["state"]}) if rows else (None,default())
