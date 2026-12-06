@@ -57,7 +57,7 @@ def append_journal(state,uid,note,now):
 
 def persist_history(scope,messages):
     def update(state):
-        if state["memory"]:state["history"]=[{"role":m["role"],"content":m["content"][:2000]} for m in messages[-12:] if m["role"] in ("user","assistant")]
+        if state["memory"] and not state.get("linked_user"):state["history"]=[{"role":m["role"],"content":m["content"][:2000]} for m in messages[-12:] if m["role"] in ("user","assistant")]
     change(scope,update)
 
 def clear_history(scope):
