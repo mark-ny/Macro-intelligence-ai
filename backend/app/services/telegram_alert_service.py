@@ -99,12 +99,12 @@ def message(signal):
             "Cancel the idea if SL or TP1 has already been reached. No guaranteed return.\n"
             "https://macro-intelligence-ai.vercel.app/research-desk")
 
-async def telegram_send(token,chat,body):
+async def telegram_send(token,chat,body,markup=None):
     # Do not raise upstream exceptions carrying the credential-bearing URL.
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(12,connect=5),follow_redirects=False) as client:
             response=await client.post("https://api.telegram.org/bot"+token+"/sendMessage",
-                json={"chat_id":chat,"text":body,"link_preview_options":{"is_disabled":True}})
+                json={"chat_id":chat,"text":body,"link_preview_options":{"is_disabled":True},**({"reply_markup":markup} if markup else {})})
         if response.status_code>=500:return "unknown","ProviderServerError",None
         data=response.json()
         if response.status_code!=200 or data.get("ok") is not True:return "failed","HTTPStatus"+str(response.status_code),None
@@ -113,14 +113,14 @@ async def telegram_send(token,chat,body):
         return "sent",None,mid
     except Exception:return "unknown","DeliveryUncertain",None
 
-async def deliver(key,asset,payload,body,token,chat):
+async def deliver(key,asset,payload,body,token,chat,markup=None):
     db=get_supabase()
     claim=db.table("telegram_alert_deliveries").upsert({"alert_key":key,"asset":asset,"payload":payload,"status":"sending"},on_conflict="alert_key",ignore_duplicates=True).execute()
     if not claim.data:
         existing=db.table("telegram_alert_deliveries").select("status,error_code").eq("alert_key",key).limit(1).execute().data
         if existing and existing[0]["status"]!="sent":return "previous_attempt",existing[0].get("error_code") or "DeliveryNotConfirmed"
         return "duplicate",None
-    status,error,mid=await telegram_send(token,chat,body)
+    status,error,mid=await telegram_send(token,chat,body,markup) if markup else await telegram_send(token,chat,body)
     saved=db.table("telegram_alert_deliveries").update({"status":status,"error_code":error,"message_id":mid,"finished_at":datetime.now(timezone.utc).isoformat()}).eq("alert_key",key).eq("status","sending").execute()
     if not saved.data:return "unknown","DeliveryRecordNotUpdated"
     return status,error
