@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeBars,heikin,average,computeStudy,studyNames,validStudy,parseFormula} from "../src/app/ict-workspace/chartStudies.ts";
-import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor,sanitizeDrawings,validLevels} from "../src/app/ict-workspace/chartDrawings.ts";
+import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor,sanitizeDrawings,validLevels,hitDrawing,drawingLineStyle,drawingLevels} from "../src/app/ict-workspace/chartDrawings.ts";
 const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
 test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
  const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
@@ -100,4 +100,27 @@ test("local crossing alerts are one shot and reject stale observations",()=>{
  const next=advancePriceRule(rule,106,2);
  assert.equal(next.triggeredAt,2);
  assert.equal(advancePriceRule(next,110,3),next);
+});
+
+test("direct drawing clicks select geometry rather than only anchors",()=>{
+ const a={date:bars[0].datetime,price:100},b={date:bars[1].datetime,price:140};
+ const convert=p=>({x:p.date===a.date?20:180,y:p.price});
+ const hit=(rows,x,y)=>hitDrawing(rows,{x,y},convert,p=>p,300,240);
+ assert.equal(hit([{kind:"trend",a,b}],100,120),0);
+ assert.equal(hit([{kind:"trend",a,b}],100,180),null);
+ assert.equal(hit([{kind:"level",a}],250,103),0);
+ assert.equal(hit([{kind:"box",a,b}],100,130),0);
+ assert.equal(hit([{kind:"fib",a,b,levels:[.5]}],240,120),0);
+ assert.equal(hit([{kind:"level",a},{kind:"level",a,locked:true}],250,100),1);
+ assert.equal(hit([{kind:"level",a}],350,100),null);
+ assert.equal(hitDrawing([{kind:"level",a}],{x:250,y:100},()=>null,p=>p,300,240),0);
+});
+test("toolbar style survives serialization and legacy dashed defaults",()=>{
+ const a={date:bars[0].datetime,price:100};
+ const raw={kind:"text",a,color:"#123456",width:8,lineStyle:"dotted",fontSize:24,text:"Supply",locked:true};
+ const restored=sanitizeDrawings(JSON.parse(JSON.stringify([raw])))[0];
+ assert.equal(restored.width,8);assert.equal(restored.fontSize,24);assert.equal(restored.color,"#123456");assert.equal(drawingLineStyle(restored),"dotted");assert.equal(restored.locked,true);
+ assert.equal(drawingLineStyle({kind:"level",a,dashed:true}),"dashed");
+ assert.equal(drawingLineStyle({kind:"level",a,dashed:true,lineStyle:"solid"}),"solid");
+ assert.deepEqual(drawingLevels({kind:"fibfan",a}),[.236,.382,.5,.618,.786,1]);
 });
