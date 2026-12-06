@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_reports_enabled: bool = False
+    telegram_personal_research_enabled: bool = False
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False
