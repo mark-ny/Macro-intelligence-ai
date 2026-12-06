@@ -13,7 +13,7 @@ def summarize(rows,validation,identity):
             "nonzero_weights":audit.get("replay_nonzero_weights"),"training_hash":audit.get("training_hash"),
             "weights_hash":audit.get("replay_weight_hash"),"new_data":audit.get("new_training_data"),
             "weights_changed":audit.get("replay_weights_changed"),
-            "retained_cells":memory.get("unvisited_prior_cells_preserved"),
+            "retained_cells":memory.get("unvisited_prior_cells_preserved"),"regime_retention":memory.get("regime_audit",{}),
             "forward_state":(f or {}).get("status","collecting_forward"),
             "forward_steps":(f or {}).get("valid_steps"),
             "forward_mean_pct":(f or {}).get("candidate_mean_pct"),
@@ -30,7 +30,7 @@ def summarize(rows,validation,identity):
             "global_gate":bool(validation.get("alert_eligible",validation.get("eligible",False))),
             "regimes":validation.get("regimes",{}),"loss_reasons":validation.get("loss_reasons",(validation.get("monitor") or {}).get("recent_loss_reasons",{})),
             "calibration_samples":(validation.get("calibration") or {}).get("samples",0),
-            "brier":(validation.get("calibration") or {}).get("brier")},
+            "brier":(validation.get("calibration") or {}).get("brier"),"contextual_calibration":validation.get("contextual_calibration")},
             "automatic_promotion":False,"methodology":"Persisted cohort audit, not proof of profitability. Global and regime gates are separate. No pooling across instruments."}
 
 def report(provider):
@@ -46,5 +46,9 @@ def report(provider):
         identity="MarginPad NAS100 index (not CME NQ/MNQ)"
         if not mp.enabled():return summarize([],{},identity)
         rows=nasdaq.cohorts("id,frozen_at,historical,forward").limit(5).execute().data
-        return summarize(rows,nv.report(),identity)
+        result=summarize(rows,nv.report(),identity)
+        from app.services import nasdaq_policy_governance as governance
+        control=(governance.control() or {}).get("artifact",{})
+        result["governance"]={"enabled":governance.enabled(),"active":result["validation"]["policy"],"previous":control.get("previous"),"last_decision":control.get("reason"),"retired_count":len(control.get("retired",[]))}
+        return result
     raise ValueError("Unknown provider")
