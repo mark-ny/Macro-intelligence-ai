@@ -24,11 +24,14 @@ async def notify(version,signal,evidence):
     if not (get_settings().marginpad_validated_alerts_enabled and enabled and valid_config(token,chat)):return {"state":"disabled"}
     if evidence.get("policy")!=version or evidence.get("eligible") is not True or (evidence.get("monitor") or {}).get("alert_allowed") is not True:return {"state":"evidence_gate"}
     if not evidence.get("regimes",{}).get(signal.get("entry_regime"),{}).get("eligible"):return {"state":"regime_evidence_gate"}
+    import asyncio
+    if await asyncio.to_thread(validation.pinned)!=version:return {"state":"policy_changed"}
     if not (await check(mp.now()))["allowed"]:return {"state":"calendar_gate"}
     from app.services import broker_session_calendar as calendar
     if calendar.status(mp.symbol(),mp.now(),"marginpad")["state"] in ("reviewed_closed","review_required"):return {"state":"session_calendar_gate"}
     quote=await mp.quote()
     if not quote_valid(signal,quote,mp.now()):return {"state":"quote_gate"}
+    if await asyncio.to_thread(validation.pinned)!=version:return {"state":"policy_changed"}
     key="marginpad:validated:"+version+":"+signal["quote_at"]+":"+destination_hash(token,chat)[:16]
     text=(f"MACRO INTELLIGENCE AI\nNasdaq · validated research alert\n────────────────────\n\n"
           f"NAS100 index reference | {signal['direction'].upper()}\n"
