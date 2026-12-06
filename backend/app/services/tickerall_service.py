@@ -25,7 +25,7 @@ def read_retry_remaining():
     return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
+    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"operator_guidance":"Verify investor-only API key access and exact demo login/server in Render; reconnect the same demo in TickerAll if authorization is rejected." if RECOVERY.get("state")=="operator_action_required" else None,"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
@@ -424,7 +424,12 @@ async def scheduled():
         return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"recovery":recovery_status(),"asset_errors":errors}
     except FeedError as exc:
         if str(exc)=="BrokerMarketClosed":return {"state":"reviewed_closed","recovery":recovery_status(),"asset_errors":{}}
-        return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":str(exc)}}
+        reason=str(exc)
+        # Preserve the actual root cause across cooldowns, rather than reporting
+        # a generic retry failure that conceals the required operator action.
+        if reason=="BrokerReconnectCooldown" and RECOVERY.get("last_error"):
+            reason=RECOVERY["last_error"]
+        return {"state":"blocked","recovery":recovery_status(),"asset_errors":{"tickerall":reason}}
 
 
 # One bounded startup recovery task, only when no existing live collector
