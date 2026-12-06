@@ -268,3 +268,9 @@ async def learning_progress(provider:Literal["tickerall","marginpad"]="tickerall
 async def provider_health(provider:Literal["tickerall","marginpad"]="tickerall"):
     from app.services import provider_health_history as health
     return await asyncio.to_thread(health.report,provider,feed.now())
+
+
+@router.get("/admin/cross-asset-confirmation",dependencies=[Depends(verify_admin)])
+async def cross_asset_confirmation():
+    from app.services import cross_asset_confirmation as service
+    return await asyncio.to_thread(service.report)
