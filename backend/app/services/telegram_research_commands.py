@@ -37,7 +37,7 @@ async def run(cmd,uid,token,chat):
     if name=="/review":
         assets=[research.asset_name(arg)] if arg else research.ASSETS
         if None in assets:raise ValueError("Choose gold or nasdaq.")
-        return "\n\n".join(compact(await research.paper_summary(a)) for a in assets) if len(assets)==1 else "\n\n".join([compact(await research.paper_summary(a))[:1700] for a in assets])
+        return "\n\n".join([compact(await research.paper_summary(a))[:(3000 if len(assets)==1 else 1700)] for a in assets])
     if name=="/alert":
         parts=arg.split()
         if len(parts)!=3:raise ValueError("Usage: /alert gold above 3000")
