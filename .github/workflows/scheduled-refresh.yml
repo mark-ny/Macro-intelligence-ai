@@ -159,6 +159,7 @@ jobs:
           # The primary engine reads completed prices directly. News/other
           # context failures are reported, but never block its execution.
           refresh ai-decision || { failed=1; alert_ready=0; }
+          refresh lab/calibration-shadow || failed=1
           for module in history performance notifications lab/research intelligence/competition intelligence/peers intelligence/desk; do
             refresh "$module" || { failed=1; if [ "$module" = "intelligence/desk" ]; then alert_ready=0; fi; }
           done
@@ -167,13 +168,18 @@ jobs:
             refresh telegram || failed=1
           fi
           if [ "$intraday_ready" = 1 ]; then refresh telegram/lifecycle || failed=1; fi
-          refresh lab/calibration-shadow || failed=1
-          refresh telegram/reports || failed=1
           refresh telegram/personal || failed=1
           for module in lab/strategies lab/academy/XAUUSD lab/academy/NQ lab/continuous-learning/XAUUSD lab/continuous-learning/NQ lab/intraday-learning/XAUUSD lab/intraday-learning/NQ; do
             refresh "$module" || failed=1
           done
+          refresh telegram/reports || failed=1
           exit "$failed"
+      - name: Check daily learning health independently of feed failures
+        if: always()
+        run: |
+          set -eu
+          curl --fail --silent --show-error --connect-timeout 20 --max-time 90 -X POST "${BACKEND_URL%/}/api/lab/learning-health/refresh" -H "X-Refresh-Token: $REFRESH_TOKEN" -o learning-health.json
+          python -c 'import json; d=json.load(open("learning-health.json")); assert d.get("state")=="active" and not d.get("asset_errors"), "Learning health requires review"'
       - name: Record refresh result
         if: always()
         env:

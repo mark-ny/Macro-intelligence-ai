@@ -1,5 +1,7 @@
 """Bounded, read-only learning diagnostics; never promote or place trades."""
 from collections import Counter
+from statistics import mean
+from math import isfinite
 from datetime import datetime, timezone, timedelta
 import asyncio
 from app.database import get_supabase
@@ -29,6 +31,46 @@ def cohort_state(row):
     if row.get("forward") is None:return "collecting_forward"
     return str(row["forward"].get("status","evaluated"))
 
+def strategy_comparison(rows):
+    """Matched chronological comparison of independent virtual trades; no promotion."""
+    by={}
+    for r in rows:
+        try:
+            risk=float(r["state"]["risk_usd"]); pnl=float(r["net_pnl_usd"])
+            if risk<=0 or not isfinite(risk) or not isfinite(pnl):continue
+            key=(r["observation_date"],r["asset"])
+            by.setdefault(key,{})[r["strategy"]]=(pnl/risk,r["state"]["last_date"])
+        except (KeyError,TypeError,ValueError):continue
+    baseline="structure_target_v1"; reports=[]
+    for candidate in ("scaled_exit_v1","displacement_v1"):
+        pairs=sorted((key[0],v[candidate][0]-v[baseline][0],max(v[candidate][1],v[baseline][1])) for key,v in by.items() if baseline in v and candidate in v)
+        if len(pairs)<40:
+            reports.append({"candidate":candidate,"matched":len(pairs),"state":"collecting_evidence","development_edge_r":None,"holdout_edge_r":None});continue
+        cutoff=pairs[len(pairs)//2][0]
+        dev=[x[1] for x in pairs if x[2]<cutoff and x[0]<cutoff];hold=[x[1] for x in pairs if x[0]>=cutoff]
+        d=round(mean(dev),4) if len(dev)>=20 else None
+        h=round(mean(hold),4) if len(hold)>=20 else None
+        state="collecting_evidence" if d is None or h is None else "review_required" if d>0 and h>0 else "no_demonstrated_edge"
+        reports.append({"candidate":candidate,"matched":len(pairs),"state":state,"development_edge_r":d,"holdout_edge_r":h})
+    return reports
+
+def native_freshness():
+    from app.services import tickerall_service as gold,marginpad_service as nasdaq
+    db=get_supabase();now=datetime.now(timezone.utc);out=[]
+    sources=[]
+    if gold.configured():
+        sources.extend(("tickerall",gold.dataset(),s) for s in gold.symbols())
+    if nasdaq.enabled():
+        sources.append(("marginpad",nasdaq.dataset(),nasdaq.symbol()))
+    for provider,dataset,symbol in sources:
+        for frame,threshold in (("M15",4),("H1",8),("H4",12)):
+            rows=db.table("broker_candles").select("bar_start").eq("dataset",dataset).eq("symbol",symbol).eq("timeframe",frame).order("bar_start",desc=True).limit(1).execute().data
+            last=rows[0]["bar_start"] if rows else None
+            age=round((now-timestamp(last)).total_seconds()/3600,2) if last else None
+            state="missing" if age is None else "age_review" if age>threshold else "recent"
+            out.append({"provider":provider,"symbol":symbol,"frame":frame,"last_bar":last,"age_hours":age,"state":state})
+    return {"frames":out,"basis":"Age-based review only; does not establish whether the provider market was open."}
+
 def load():
     db=get_supabase(); now=datetime.now(timezone.utc); since=(now-timedelta(days=6)).date().isoformat()
     assets=[]
@@ -48,7 +90,8 @@ def load():
         for r in cohorts:
             if r["version"] not in seen:seen[r["version"]]={"version":r["version"],"frozen_at":r["frozen_at"],"state":cohort_state(r)}
         assets.append({"asset":asset,"last_run":runs[0]["created_at"] if runs else None,"runs_by_day":dict(days),"models":list(latest.values()),"evaluation":{**summarize(rows),"pending":pending},"cohorts":list(seen.values())})
-    return {"checked_at":now.isoformat(),"assets":assets,"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
+    strategy_rows=db.table("strategy_lab_positions").select("asset,strategy,observation_date,state,net_pnl_usd").eq("status","closed").order("observation_date",desc=True).limit(500).execute().data
+    return {"checked_at":now.isoformat(),"assets":assets,"strategy_comparison":strategy_comparison(strategy_rows),"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
 
 @ttl_cache(seconds=120)
 async def report():
@@ -62,3 +105,11 @@ def digest(data):
         failures=[m["version"] for m in a["models"] if m["calibration_eligible"] is False]
         if failures:lines.append("Calibration gate failed: "+", ".join(failures))
     return "\n".join(lines)
+
+async def scheduled_check():
+    data=await asyncio.to_thread(load)
+    now=timestamp(data["checked_at"]);errors={}
+    for a in data["assets"]:
+        if not a["last_run"] or now-timestamp(a["last_run"])>timedelta(hours=36):
+            errors[a["asset"]]="LearningRunOverdue"
+    return {"state":"review" if errors else "active","asset_errors":errors}

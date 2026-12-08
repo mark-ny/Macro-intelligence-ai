@@ -12,3 +12,8 @@ def test_empty_and_frozen():
     assert cohort_state({"forward":None})=="collecting_forward"
     assert cohort_state({"forward":{"status":"no_demonstrated_edge"}})=="no_demonstrated_edge"
     assert "research only" in digest({"assets":[]})
+
+
+def test_strategy_review_does_not_use_small_sample():
+    from app.services.learning_health_service import strategy_comparison
+    assert all(r["state"]=="collecting_evidence" for r in strategy_comparison([]))

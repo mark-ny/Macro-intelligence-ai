@@ -10,7 +10,9 @@ from app.services import adaptive_model_service as supervised, rl_research_servi
 from app.services.market_data_service import ASSET_SYMBOLS,get_stored_bars
 from app.services.history_service import grade_decision
 
-DIAGNOSTIC_MODELS={supervised.MODEL:"supervised-fixed-horizon-v1",rl.MODEL:"rl-flat-fixed-horizon-v1"}
+from app.services.calibrated_model_service import SHADOW_MODEL
+
+DIAGNOSTIC_MODELS={supervised.MODEL:"supervised-fixed-horizon-v1",rl.MODEL:"rl-flat-fixed-horizon-v1",SHADOW_MODEL:"calibration-shrinkage-forward-v1"}
 
 MIN_WINDOWS=60
 FEE_PCT=0.10

@@ -34,6 +34,10 @@ async def refresh_reports():
                 try:
                     from app.services.learning_health_service import report,digest
                     body+="\n\n"+digest(await report())
+                    from app.services.learning_health_service import native_freshness
+                    health=await asyncio.to_thread(native_freshness)
+                    flagged=[x["provider"]+" "+x["symbol"]+" "+x["frame"] for x in health["frames"] if x["state"]!="recent"]
+                    if flagged:body+="\nFeed age review (session status not verified): "+", ".join(flagged)
                 except Exception:body+="\n\nLearning health unavailable; check dashboard."
             status,error=await deliver(key,"TEST",{"kind":kind+"_summary","period_end":end.date().isoformat()},body,token,chat)
             if status=="sent":sent+=1

@@ -181,3 +181,8 @@ async def learning_health():
 async def calibration_shadow_refresh():
     from app.services.calibrated_model_service import refresh_calibrated
     return await refresh_calibrated(shadow=True)
+
+@router.post("/learning-health/refresh",dependencies=[Depends(verify_refresh_token)])
+async def learning_health_refresh():
+    from app.services.learning_health_service import scheduled_check
+    return await scheduled_check()
