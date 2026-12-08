@@ -474,6 +474,20 @@ async def repair_recent_gap(symbol,frame,slot=None):
             "gap_start":iso(start),"gap_end":iso(end),"remaining_candidate_windows":len(gaps),
             "session_calendar_verified":False,"calendar_mode":mode,"asset_errors":{}}
 
+def prioritize_recent(symbol,operation,frame):
+    """Use the existing request slot for overdue learning candles, not extra quota."""
+    if operation=="recent":return operation,frame
+    db=get_supabase();t=now()
+    # This is an age-based fetch priority, not proof that a market was open.
+    if t.weekday()>=5:return operation,frame
+    candidates=[]
+    for f,hours in (("M15",4),("H1",8),("H4",12),("D1",72)):
+        data=filt(db.table("broker_candles").select("bar_start"),symbol,f).order("bar_start",desc=True).limit(1).execute().data
+        age=(t-parse(data[0]["bar_start"])).total_seconds()/3600 if data else 10000
+        if age>hours:candidates.append((age/hours,f))
+    if candidates:return "recent",max(candidates)[1]
+    return operation,frame
+
 async def scheduled():
     if not configured() or not get_settings().tickerall_history_enabled:return {"state":"disabled","asset_errors":{}}
     syms=symbols()
@@ -486,6 +500,8 @@ async def scheduled():
         counts=await asyncio.to_thread(learning_counts,symbol)
         states={j["timeframe"]:j["status"] for j in await asyncio.to_thread(jobs) if j["symbol"]==symbol}
         operation,frame=scheduled_plan(slot,counts,states)
+        # Preserve periodic historical repair/backfill even if a provider is stale.
+        if slot%8 in (1,3,5):operation,frame=await asyncio.to_thread(prioritize_recent,symbol,operation,frame)
         # First successful recovery refreshes current M15 before resuming rotation.
         if RECOVERY.get("state") in ("retry_wait","operator_action_required","credential_or_opt_in_required","reconnecting"):
             operation,frame="recent","M15"

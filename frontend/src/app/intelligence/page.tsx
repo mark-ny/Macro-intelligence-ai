@@ -1,9 +1,11 @@
 import {api} from "@/lib/apiClient";
+import LearningHealth from "./LearningHealth";
 
 export default async function IntelligencePage(){
  const [macro,gold,nq,agents]=await Promise.all([api.intelligenceMacro(),api.intelligenceICT("XAUUSD"),api.intelligenceICT("NQ"),api.intelligenceAgents("XAUUSD")]);
  return <div className="space-y-5">
  <h1 className="font-display text-2xl text-ink">Intelligence lab</h1>
+ <LearningHealth/>
  <p className="text-sm text-muted">Research only. QQQ is the Nasdaq proxy; no overnight futures observations are fabricated.</p>
  <section className="rounded border border-border bg-panel p-4"><h2 className="font-display text-lg">Central bank divergence</h2>
  {macro ? <><p className="text-sm">Fed midpoint: {macro.fed_target_midpoint?.value ?? "Unavailable"}% · {macro.fed_target_midpoint?.as_of}</p>
