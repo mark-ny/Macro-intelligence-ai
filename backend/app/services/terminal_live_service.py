@@ -45,6 +45,11 @@ async def gold_sync(frame):
     if gold.LOCK.locked():return {"state":"busy"}
     h=await asyncio.to_thread(gold.history,symbol,frame)
     if not h["bars"]:return await gold.recent(symbol,frame)
+    # After a sleeping backend, disconnected session, or idle browser, a
+    # four-candle tail cannot bridge downtime. Re-request an overlapping
+    # native recent window; scheduled repair handles older internal gaps.
+    if gold.now()-gold.parse(h["bars"][-1]["datetime"])>timedelta(seconds=4*gold.FRAMES[frame]):
+        return await gold.recent(symbol,frame)
     async with gold.LOCK:
         await gold.verify_symbol(symbol)
         end=gold.now()

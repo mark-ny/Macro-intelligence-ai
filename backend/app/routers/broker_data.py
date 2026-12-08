@@ -170,7 +170,7 @@ async def replay_history(cursor:datetime,symbol:str=Query(min_length=1,max_lengt
     except (feed.FeedError,ValueError):raise HTTPException(422,"Invalid replay cursor or unavailable history") from None
 
 @router.post("/admin/repair-gap",dependencies=[Depends(verify_admin)])
-async def repair_gap(symbol:str=Query(min_length=1,max_length=80),timeframe:Literal["M15","H1","H4"]="M15"):
+async def repair_gap(symbol:str=Query(min_length=1,max_length=80),timeframe:Frame="M15"):
     try:return await feed.repair_recent_gap(symbol,timeframe)
     except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
 

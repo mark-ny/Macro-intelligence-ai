@@ -13,6 +13,8 @@ FRAMES={"M1":60,"M5":300,"M15":900,"M30":1800,"H1":3600,"H4":14400,"D1":86400,"W
 DAYS={"M1":7,"M5":30,"M15":180,"M30":90,"H1":365,"H4":730,"D1":1825,"W1":1825,"MN1":1825}
 WINDOW={"M1":1,"M5":3,"M15":7,"M30":14,"H1":30,"H4":90,"D1":180,"W1":365,"MN1":365}
 ORDER=("M15","M5","H1","H4","D1","M1","M30","W1","MN1")
+RECENT_DAYS={"M1":1,"M5":2,"M15":4,"M30":4,"H1":7,"H4":14,"D1":14,"W1":60,"MN1":150}
+REPAIR_ORDER=("M5","M1","M15","M30","H1","H4","D1","W1","MN1")
 LOCK=asyncio.Lock()
 RECONNECT_LOCK=asyncio.Lock()
 RECOVERY={"state":"idle","next_attempt":0.,"failures":0,"last_error":None,"last_attempt_at":None,"last_connected_at":None}
@@ -290,7 +292,7 @@ async def backfill(symbol,frame):
         if not row:return {"state":"complete_or_busy"}
         end=parse(row["cursor_at"]);target=parse(row["target_start"]);days=WINDOW[frame]
         old=row.get("last_result") or {}
-        if old.get("truncated") and old.get("stop_reason")=="deadline":days=max(1/24,min(days,float(old.get("window_days",days))/2))
+        if (old.get("truncated") or old.get("coverage")=="partial") and old.get("stop_reason")!="floor":days=max(1/24,min(days,float(old.get("window_days",days))/2))
         elif old.get("coverage")=="complete" and old.get("window_days"):
             days=min(days,max(1/24,float(old["window_days"])*1.5))
         start=max(target,end-timedelta(days=days))
@@ -311,7 +313,7 @@ async def recent(symbol,frame):
     if frame not in FRAMES:raise FeedError("InvalidTimeframe")
     async with LOCK:
         await verify_symbol(symbol);end=now()
-        days={"M1":1,"M5":2,"M15":4,"M30":4,"H1":7,"H4":14,"D1":14,"W1":60,"MN1":150}[frame]
+        days=RECENT_DAYS[frame]
         bars,report=await request_window(symbol,frame,end-timedelta(days=days),end)
         await asyncio.to_thread(store,symbol,frame,bars)
         return {"state":"partial" if report["truncated"] or report["coverage"]!="complete" else "updated",**report}
@@ -319,7 +321,11 @@ def history(symbol,frame):
     if not configured() or symbol not in symbols() or frame not in FRAMES:raise FeedError("ConfigurationRequired")
     rows=filt(get_supabase().table("broker_candles").select("bar_start,open,high,low,close,tick_volume,spread"),symbol,frame).order("bar_start",desc=True).limit(600).execute().data
     j=job(symbol,frame)
-    return {"symbol":symbol,"timeframe":frame,"bars":[{"datetime":r.pop("bar_start"),**r} for r in reversed(rows)],"job":{k:v for k,v in j.items() if k not in ("dataset","lease_until")} if j else None}
+    bars=[{"datetime":r.pop("bar_start"),**r} for r in reversed(rows)]
+    candidates=repair_windows(bars,frame,now())
+    return {"symbol":symbol,"timeframe":frame,"bars":bars,"job":{k:v for k,v in j.items() if k not in ("dataset","lease_until")} if j else None,
+        "integrity":{"possible_gap_windows":len(candidates),"latest_completed_open":bars[-1]["datetime"] if bars else None,
+        "basis":"weekday_heuristic_not_verified_session_calendar","scope":"displayed_candles","synthetic":False}}
 def jobs():
     if not configured():return []
     rows=get_supabase().table("broker_history_jobs").select("symbol,timeframe,status,target_start,cursor_at,anchor_at,last_result,updated_at").eq("dataset",dataset()).limit(18).execute().data
@@ -333,7 +339,7 @@ def scheduled_plan(slot,counts,states):
     if phase in (0,2,4):
         return "recent",LEARNING_FRAMES[phase//2]
     if phase==6:
-        return "repair","M15"
+        return "repair",ORDER[(slot//8)%len(ORDER)]
     if phase==7:
         others=[f for f in ORDER if f not in LEARNING_FRAMES]
         return "backfill",others[(slot//8)%len(others)]
@@ -365,32 +371,108 @@ def gap_candidates(bars,frame,as_of):
         out.append((a+delta,b-delta))
     return out
 
+def repair_history(symbol,frame):
+    """Timestamp-only bounded scan of the native dataset, not just the displayed 600 bars."""
+    db=get_supabase();rows=[];cursor=None
+    # M1 can contain roughly 10k native opens in seven days. Other frames
+    # use the same hard memory/query bound; a cursor avoids offset drift.
+    cutoff=iso(now()-timedelta(days=DAYS[frame]))
+    for _ in range(24):
+        q=filt(db.table("broker_candles").select("bar_start"),symbol,frame).gte("bar_start",cutoff)
+        if cursor:q=q.lt("bar_start",cursor)
+        batch=q.order("bar_start",desc=True).limit(500).execute().data
+        if not batch:break
+        rows.extend({"datetime":r["bar_start"]} for r in batch)
+        cursor=batch[-1]["bar_start"]
+        if len(batch)<500:break
+    return list(reversed(rows))
+
+def repair_windows(bars,frame,as_of,intervals=None):
+    """Potential recovery windows, never a claim that a broker was open.
+    Query actual provider bars; do not interpolate closures or missing ticks.
+    Include cross-day outages; skip isolated ordinary overnight/weekend gaps
+    absent reviewed positive session evidence. Calendar frames use native dates.
+    """
+    if frame not in FRAMES:raise FeedError("InvalidRepairTimeframe")
+    delta=timedelta(seconds=FRAMES[frame]);out=[]
+    stamps=sorted({parse(b["datetime"]) for b in bars})
+    for a,b in zip(stamps,stamps[1:]):
+        if b+delta>as_of:continue
+        if frame=="MN1":
+            if (b.year-a.year)*12+b.month-a.month<=1:continue
+            start,end=a+timedelta(seconds=1),b-timedelta(seconds=1)
+        elif frame=="W1":
+            if b-a<timedelta(days=12):continue
+            start,end=a+timedelta(seconds=1),b-timedelta(seconds=1)
+        elif frame=="D1":
+            if b-a<=delta:continue
+            day=a.date()+timedelta(days=1);missing=False
+            while day<b.date():
+                if day.weekday()<5:missing=True;break
+                day+=timedelta(days=1)
+            if not missing:continue
+            start,end=a+timedelta(seconds=1),b-timedelta(seconds=1)
+        else:
+            if b-a<=delta or (b-a)%delta:continue
+            start,end=a+delta,b-delta
+            # A positive reviewed session or a weekday core-hours overlap
+            # makes this worth asking the broker about; neither invents bars.
+            reviewed=any(x<=end and y>start for x,y in (intervals or []))
+            day=start.replace(hour=0,minute=0,second=0,microsecond=0)
+            possible=False
+            while day<=end:
+                if day.weekday()<5 and day+timedelta(hours=2)<=end and day+timedelta(hours=20)>start:
+                    possible=True;break
+                day+=timedelta(days=1)
+            if not reviewed and not possible:continue
+        # Bound every request using the already configured provider window.
+        # Intraday endpoints remain on the broker's original time grid.
+        width=timedelta(days=WINDOW[frame])
+        if frame not in ("D1","W1","MN1"):width-=delta
+        step=delta if frame not in ("D1","W1","MN1") else timedelta(seconds=1)
+        while start<=end:
+            stop=min(end,start+width)
+            out.append((start,stop))
+            start=stop+step
+    return out
+
+def maintenance_plan(slot):
+    """One extra bounded request per hourly slot, rotating all nine frames."""
+    frame=REPAIR_ORDER[(slot//2)%len(REPAIR_ORDER)]
+    return ("recent" if slot%2==0 else "repair"),frame
+
 async def repair_recent_gap(symbol,frame,slot=None):
-    if frame not in LEARNING_FRAMES:raise FeedError("InvalidRepairTimeframe")
+    if frame not in FRAMES:raise FeedError("InvalidRepairTimeframe")
     async with LOCK:
         await verify_symbol(symbol)
-        h=await asyncio.to_thread(history,symbol,frame)
-        gaps=gap_candidates(h["bars"],frame,now())
+        stamps=await asyncio.to_thread(repair_history,symbol,frame)
         from app.services import broker_session_calendar as calendar
-        intervals=calendar.windows(symbol,now())
-        if intervals is not None:
-            gaps=calendar.repair_gaps(h["bars"],FRAMES[frame],now(),intervals)
-        if not gaps:return {"state":"no_short_gap","calendar_mode":"operator_reviewed" if intervals is not None else "heuristic","asset_errors":{}}
-        # Rotate across candidates, rather than retry a normal closure first
-        # on every scheduled invocation. No extra candle call per invocation.
-        index=(int(now().timestamp())//28800 if slot is None else slot)%len(gaps)
+        try:intervals=calendar.windows(symbol,now())
+        except FeedError:intervals=None
+        gaps=repair_windows(stamps,frame,now(),intervals)
+        mode="operator_reviewed_plus_heuristic" if intervals is not None else "heuristic"
+        if not gaps:return {"state":"no_candidate_gap","calendar_mode":mode,"asset_errors":{}}
+        # Rotate candidates; never endlessly retry the first normal closure.
+        index=(int(now().timestamp())//900 if slot is None else slot)%len(gaps)
         start,end=gaps[index]
-        # Include known boundaries for overlap, but count only target opens.
         delta=timedelta(seconds=FRAMES[frame])
-        rows,report=await request_window(symbol,frame,start-delta,end+delta)
+        intraday=frame not in ("D1","W1","MN1")
+        # Include native neighboring opens for short windows without exceeding
+        # the existing provider maximum window on long gaps.
+        pad=delta if intraday and end-start+2*delta<=timedelta(days=WINDOW[frame]) else timedelta(0)
+        rows,report=await request_window(symbol,frame,start-pad,end+pad)
         stamps={parse(r["bar_start"]) for r in rows}
-        if any((t-start)%delta for t in stamps):raise FeedError("MisalignedRepairCandle")
+        if intraday and any((stamp-start)%delta for stamp in stamps):raise FeedError("MisalignedRepairCandle")
         await asyncio.to_thread(store,symbol,frame,rows)
-        expected=int((end-start)/delta)+1
-        recovered=sum(start+i*delta in stamps for i in range(expected))
-        return {**report,"state":"recovered" if recovered==expected else "unresolved",
-            "expected_intervals":expected,"recovered_intervals":recovered,
-            "gap_start":iso(start),"gap_end":iso(end),"session_calendar_verified":False,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic","asset_errors":{}}
+        recovered=sum(start<=stamp<=end for stamp in stamps)
+        expected=int((end-start)/delta)+1 if intraday else None
+        # Coarse calendar frames and unverified closures have no exact expected
+        # trading bar count. The next audit observes remaining discontinuities.
+        state="recovered" if expected is not None and recovered==expected else "unresolved"
+        if not intraday and recovered:state="updated"
+        return {**report,"state":state,"expected_intervals":expected,"recovered_intervals":recovered,
+            "gap_start":iso(start),"gap_end":iso(end),"remaining_candidate_windows":len(gaps),
+            "session_calendar_verified":False,"calendar_mode":mode,"asset_errors":{}}
 
 async def scheduled():
     if not configured() or not get_settings().tickerall_history_enabled:return {"state":"disabled","asset_errors":{}}
@@ -419,9 +501,21 @@ async def scheduled():
                 extra=await backfill(symbol,f)
                 bootstrap.append({"timeframe":f,**extra})
                 if extra.get("asset_errors"):break
+        maintenance=None
+        # Keep the original maximum three windows per invocation. When
+        # learning bootstrap is busy, do not increase the provider budget.
+        if not result.get("asset_errors") and not any(x.get("asset_errors") for x in bootstrap) and len(bootstrap)<2:
+            mop,mframe=maintenance_plan(slot)
+            if (mop,mframe)!=(operation,frame):
+                try:
+                    extra=await (recent(symbol,mframe) if mop=="recent" else repair_recent_gap(symbol,mframe,slot//18))
+                    maintenance={"operation":mop,"timeframe":mframe,**extra}
+                except FeedError as exc:
+                    maintenance={"operation":mop,"timeframe":mframe,"state":"blocked","asset_errors":{"tickerall":str(exc)}}
         errors={**result.get("asset_errors",{})}
         for extra in bootstrap:errors.update(extra.get("asset_errors",{}))
-        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"recovery":recovery_status(),"asset_errors":errors}
+        if maintenance:errors.update(maintenance.get("asset_errors",{}))
+        return {**result,"operation":operation,"timeframe":frame,"learning_counts_before":counts,"bootstrap":bootstrap,"maintenance":maintenance,"recovery":recovery_status(),"asset_errors":errors}
     except FeedError as exc:
         if str(exc)=="BrokerMarketClosed":return {"state":"reviewed_closed","recovery":recovery_status(),"asset_errors":{}}
         reason=str(exc)

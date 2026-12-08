@@ -58,10 +58,10 @@ def features(frames):
     for i,t in enumerate(stamps):
         end=t+timedelta(minutes=15)
         h,k=[bisect_right(e,end)-1 for e in ends]
-        valid=i>=20 and h>=3 and k>=3 and t-stamps[i-20]==timedelta(minutes=300)
+        valid=i>=20 and h>=3 and k>=3 and all(stamps[j]-stamps[j-1]==timedelta(minutes=15) for j in range(i-19,i+1))
         if valid:
             # Require actual native higher-frame continuity and recent close.
-            valid=(ends[0][h]-ends[0][h-3]==timedelta(hours=3) and ends[1][k]-ends[1][k-3]==timedelta(hours=12)
+            valid=(all(ends[0][j]-ends[0][j-1]==timedelta(hours=1) for j in range(h-2,h+1)) and all(ends[1][j]-ends[1][j-1]==timedelta(hours=4) for j in range(k-2,k+1))
                 and end-ends[0][h]<timedelta(hours=2) and end-ends[1][k]<timedelta(hours=5))
         if not valid:states.append(None);gates.append(0);continue
         a=bucket(prices[i],prices[i-8],.001);b=bucket(hours[h]["close"],hours[h-3]["close"],.002);c=bucket(four[k]["close"],four[k-3]["close"],.003)

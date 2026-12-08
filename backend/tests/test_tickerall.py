@@ -44,7 +44,7 @@ def test_gap_repair_requires_exact_completed_native_intervals(monkeypatch):
     t=T+timedelta(hours=10)
     monkeypatch.setattr(f,"now",lambda:t+timedelta(hours=2))
     monkeypatch.setattr(f,"verify_symbol",AsyncMock())
-    monkeypatch.setattr(f,"history",lambda *_:{"bars":[{"datetime":t.isoformat()},{"datetime":(t+timedelta(minutes=45)).isoformat()}]})
+    monkeypatch.setattr(f,"repair_history",lambda *_:[{"datetime":t.isoformat()},{"datetime":(t+timedelta(minutes=45)).isoformat()}])
     store=Mock()
     monkeypatch.setattr(f,"store",store)
     response={"coverage":"complete","truncated":False,"count":1}
@@ -65,3 +65,31 @@ def test_gap_repair_route_requires_admin():
     from fastapi.testclient import TestClient
     from app.main import app
     assert TestClient(app).post("/api/broker-data/admin/repair-gap?symbol=GOLDm").status_code==401
+
+
+def test_extended_repair_windows_and_all_frame_rotation():
+    from app.services import tickerall_service as f
+    t=T+timedelta(hours=10)
+    def bars(a,b):return [{"datetime":x.isoformat()} for x in (a,b)]
+    assert f.repair_windows(bars(t,t+timedelta(minutes=110)),"M5",t+timedelta(hours=3))==[(t+timedelta(minutes=5),t+timedelta(minutes=105))]
+    assert f.repair_windows(bars(t,t+timedelta(days=1)),"M1",t+timedelta(days=2))
+    assert f.repair_windows(bars(T+timedelta(days=4,hours=21),T+timedelta(days=6,hours=23)),"H1",T+timedelta(days=8))==[]
+    assert f.repair_windows(bars(T,T+timedelta(days=2)),"D1",T+timedelta(days=5))
+    assert f.repair_windows(bars(T,T+timedelta(days=14)),"W1",T+timedelta(days=30))
+    assert f.repair_windows(bars(T,T.replace(month=3)),"MN1",T.replace(month=5))
+    for operation in ("recent","repair"):
+        assert {frame for slot in range(18) for op,frame in [f.maintenance_plan(slot)] if op==operation}==set(f.FRAMES)
+
+def test_live_sync_catches_up_after_outage(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.services import terminal_live_service as live,tickerall_service as f
+    monkeypatch.setattr(live,"get_settings",lambda:SimpleNamespace(tickerall_gold_symbol="GOLDm",tickerall_history_enabled=True))
+    monkeypatch.setattr(f,"configured",lambda:True)
+    monkeypatch.setattr(f,"now",lambda:T+timedelta(hours=6))
+    monkeypatch.setattr(f,"history",lambda *_:{"bars":[{"datetime":T.isoformat()}]})
+    recent=AsyncMock(return_value={"state":"updated","count":200})
+    monkeypatch.setattr(f,"recent",recent)
+    assert asyncio.run(live.gold_sync("M1"))["count"]==200
+    recent.assert_awaited_once_with("GOLDm","M1")
