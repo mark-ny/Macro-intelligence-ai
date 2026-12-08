@@ -147,7 +147,7 @@ async def collect(frame,mode="recent"):
             except native.FeedError as exc:raise MarginError(str(exc)) from None
             gaps=(calendar.repair_gaps(old,FRAMES[frame]*60,now(),intervals) if intervals is not None else native.gap_candidates(old,frame,now())) if frame in LEARNING else []
             if not gaps:return {"state":"no_short_gap","count":0,"calendar_mode":"operator_reviewed" if intervals is not None else "heuristic"}
-            a,b=gaps[0];end=b
+            a,b=gaps[(int(now().timestamp())//(8*3600))%len(gaps)];end=b
         if end:params["end"]=int(end.timestamp()*1000)
         bars=normalize(await get("/api/bot/v1/klines",params),frame,now(),end)
         if not bars:
@@ -229,6 +229,7 @@ async def scheduled():
     for frame in missing:
         if (frame,"recent") not in plan:plan.append((frame,"recent"))
     if not missing and slot%8==3:plan.append((LEARNING[(slot//8)%3],"backfill"))
+    elif not missing and slot%8==7:plan.append((LEARNING[(slot//8)%3],"repair"))
     for frame,mode in plan:
         try:results[frame+"_"+mode]=await collect(frame,mode)
         except Exception as exc:errors[frame+"_"+mode]=str(exc) if isinstance(exc,MarginError) else type(exc).__name__

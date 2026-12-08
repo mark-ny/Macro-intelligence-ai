@@ -11,6 +11,7 @@ from app.database import get_supabase
 from app.services.market_data_service import ASSET_SYMBOLS,get_stored_bars
 from app.services.adaptive_model_service import fit,predict
 MODEL="calibrated-multiscale-price-v1"
+SHADOW_MODEL="calibrated-shrinkage-shadow-v1"
 COST=0.10
 LOOKBACK=120
 
@@ -53,7 +54,7 @@ def nonoverlap(rows):
         selected.append(r);end=r[1]
     return selected
 
-def fit_evaluate(prices):
+def fit_evaluate(prices,shadow=False):
     prices=np.asarray(prices,dtype=float)
     if not np.isfinite(prices).all() or (prices<=0).any():raise ValueError("Invalid close")
     n=len(prices);rows=samples(prices)
@@ -63,8 +64,15 @@ def fit_evaluate(prices):
     test=nonoverlap([r for r in rows if r[0]>=cal_end])
     if len(train)<180 or len(cal)<25 or len(test)<25:raise ValueError("Insufficient chronological samples")
     params=fit(train);w=calibrator(cal,params)
+    # Select shrinkage using calibration labels only; never tune on the test segment.
+    prevalence=float(np.mean([r[3] for r in train]))
+    alpha=1.
+    if shadow:
+        cp=np.array([calibrated(predict(params,r[2]),w) for r in cal])
+        cy=np.array([r[3] for r in cal])
+        alpha=min((0.,.25,.5,.75,1.),key=lambda a:float(np.mean((a*cp+(1-a)*prevalence-cy)**2)))
     raw=np.array([predict(params,r[2]) for r in test])
-    probs=np.array([calibrated(p,w) for p in raw]);y=np.array([r[3] for r in test])
+    probs=np.array([alpha*calibrated(p,w)+(1-alpha)*prevalence for p in raw]);y=np.array([r[3] for r in test])
     prevalence=float(np.mean([r[3] for r in train]))
     brier=float(np.mean((probs-y)**2));raw_brier=float(np.mean((raw-y)**2));base_brier=float(np.mean((prevalence-y)**2))
     buckets=[]
@@ -74,24 +82,25 @@ def fit_evaluate(prices):
     side=np.where(probs>=.6,1,np.where(probs<=.4,-1,0))
     moves=np.array([r[4] for r in test]);base=np.sign([r[2][1] for r in test])
     net=side*moves-COST*np.abs(side);baseline=base*moves-COST*np.abs(base)
-    prob=calibrated(predict(params,feature(prices,n-1)),w)
+    prob=alpha*calibrated(predict(params,feature(prices,n-1)),w)+(1-alpha)*prevalence
     eligible=brier<base_brier and brier<=raw_brier
     forecast="long" if eligible and prob>=.6 else "short" if eligible and prob<=.4 else "neutral"
-    return {"parameters":{"price_model":params,"platt":w,"training_cutoff_index":train_end,"calibration_cutoff_index":cal_end},
+    return {"parameters":{"price_model":params,"platt":w,"shrinkage_alpha":alpha,"training_cutoff_index":train_end,"calibration_cutoff_index":cal_end},
             "training_samples":len(train),"validation_samples":len(test),"probability":round(prob,6),"forecast":forecast,
             "metrics":{"calibration_samples":len(cal),"test_samples":len(test),"brier":round(brier,6),"raw_brier":round(raw_brier,6),"base_brier":round(base_brier,6),
                        "calibration_eligible":bool(eligible),"reliability":buckets,"mean_net_return_pct":round(float(net.mean()),6),"baseline_mean_net_return_pct":round(float(baseline.mean()),6),
                        "methodology":"Chronological 65/17/18 split, purged labels, disjoint calibration and test windows. Brier compares base-rate and raw model; calibration is historical, not a guarantee. Test reused across daily rolling fits, not prospective proof."}}
 
-async def refresh_calibrated():
+async def refresh_calibrated(shadow=False):
+    version=SHADOW_MODEL if shadow else MODEL
     db=get_supabase();now=datetime.now(timezone.utc);today=now.date().isoformat();written=0;errors={}
     for asset in ASSET_SYMBOLS:
         try:
-            if db.table("adaptive_model_runs").select("id").eq("asset",asset).eq("model_version",MODEL).eq("run_date",today).limit(1).execute().data:continue
+            if db.table("adaptive_model_runs").select("id").eq("asset",asset).eq("model_version",version).eq("run_date",today).limit(1).execute().data:continue
             bars=sorted((b for b in await get_stored_bars(asset) if b["datetime"][:10]<today),key=lambda b:b["datetime"])[-2000:]
             if not bars or (now.date()-datetime.fromisoformat(bars[-1]["datetime"][:10]).date()).days>7:raise ValueError("Missing fresh prices")
-            r=await asyncio.to_thread(fit_evaluate,[float(b["close"]) for b in bars])
-            result=db.table("adaptive_model_runs").upsert({"asset":asset,"model_version":MODEL,"run_date":today,"observation_date":bars[-1]["datetime"][:10],**r},on_conflict="asset,model_version,run_date",ignore_duplicates=True).execute()
+            r=await asyncio.to_thread(fit_evaluate,[float(b["close"]) for b in bars],shadow)
+            result=db.table("adaptive_model_runs").upsert({"asset":asset,"model_version":version,"run_date":today,"observation_date":bars[-1]["datetime"][:10],**r},on_conflict="asset,model_version,run_date",ignore_duplicates=True).execute()
             written+=len(result.data or [])
         except Exception as exc:errors[asset]=type(exc).__name__
     clear_cache()

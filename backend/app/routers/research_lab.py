@@ -170,3 +170,19 @@ async def native_academy_review(track:Literal["gold","nasdaq"],payload:AcademyRe
     from app.services import native_academy
     try:return await asyncio.to_thread(native_academy.review,track,payload.note)
     except ValueError as exc:raise HTTPException(409,str(exc)) from None
+
+
+@router.get("/learning-health")
+async def learning_health():
+    from app.services.learning_health_service import report
+    return await report()
+
+@router.post("/calibration-shadow/refresh",dependencies=[Depends(verify_refresh_token)])
+async def calibration_shadow_refresh():
+    from app.services.calibrated_model_service import refresh_calibrated
+    return await refresh_calibrated(shadow=True)
+
+@router.post("/learning-health/refresh",dependencies=[Depends(verify_refresh_token)])
+async def learning_health_refresh():
+    from app.services.learning_health_service import scheduled_check
+    return await scheduled_check()

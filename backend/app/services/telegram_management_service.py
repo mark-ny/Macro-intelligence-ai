@@ -30,6 +30,15 @@ async def refresh_reports():
         try:
             rows=period_rows(token,chat,start,end)
             body=f"MACRO INTELLIGENCE AI\n{kind.title()} observation report\n────────────────────\n\nSignals created {start.date()} to {end.date()} (end exclusive, UTC); status at report generation.\n"+summary(rows)
+            if kind=="daily":
+                try:
+                    from app.services.learning_health_service import report,digest
+                    body+="\n\n"+digest(await report())
+                    from app.services.learning_health_service import native_freshness
+                    health=await asyncio.to_thread(native_freshness)
+                    flagged=[x["provider"]+" "+x["symbol"]+" "+x["frame"] for x in health["frames"] if x["state"]!="recent"]
+                    if flagged:body+="\nFeed age review (session status not verified): "+", ".join(flagged)
+                except Exception:body+="\n\nLearning health unavailable; check dashboard."
             status,error=await deliver(key,"TEST",{"kind":kind+"_summary","period_end":end.date().isoformat()},body,token,chat)
             if status=="sent":sent+=1
             elif status not in ("duplicate","previous_attempt"):errors[kind]=error or "DeliveryFailed"
