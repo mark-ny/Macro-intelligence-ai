@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeBars,heikin,average,computeStudy,studyNames,validStudy,parseFormula} from "../src/app/ict-workspace/chartStudies.ts";
-import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor,sanitizeDrawings,validLevels,hitDrawing,drawingLineStyle,drawingLevels} from "../src/app/ict-workspace/chartDrawings.ts";
+import {pointsNeeded,nearestAnchor,advancePlacement,toolList,relocateAnchor,sanitizeDrawings,validLevels,hitDrawing,drawingLineStyle,drawingLevels,sharedDrawingKey,loadSharedDrawings,projectLogicalTime} from "../src/app/ict-workspace/chartDrawings.ts";
 const bars=Array.from({length:100},(_,i)=>({datetime:new Date(Date.UTC(2026,0,1,0,i*15)).toISOString(),open:100+i,high:102+i,low:99+i,close:101+i}));
 test("native bars are sorted, unique, and valid; malformed bars excluded",()=>{
  const rows=normalizeBars([bars[1],bars[0],bars[1],{...bars[2],low:999}]);
@@ -123,4 +123,35 @@ test("toolbar style survives serialization and legacy dashed defaults",()=>{
  assert.equal(drawingLineStyle({kind:"level",a,dashed:true}),"dashed");
  assert.equal(drawingLineStyle({kind:"level",a,dashed:true,lineStyle:"solid"}),"solid");
  assert.deepEqual(drawingLevels({kind:"fibfan",a}),[.236,.382,.5,.618,.786,1]);
+});
+
+
+test("drawings migrate from all old timeframes to one source-specific library",()=>{
+ const a={date:"2026-01-01T00:00:00Z",price:100},b={date:"2026-01-02T00:00:00Z",price:120};
+ const trend={kind:"trend",a,b},level={kind:"level",a};
+ const map=new Map([["macro-chart-drawings-v2:XAUUSDm:D1",JSON.stringify([trend])],["macro-chart-drawings-v2:XAUUSDm:M15",JSON.stringify([trend,level])],["macro-chart-drawings-v2:NAS100:D1",JSON.stringify([level])]]);
+ const storage={get length(){return map.size},key:i=>[...map.keys()][i]??null,getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)};
+ const shared=loadSharedDrawings(storage,"XAUUSDm",true);
+ assert.equal(shared.length,2);assert.deepEqual(shared.find(x=>x.kind==="trend").a,a);
+ assert.deepEqual(loadSharedDrawings(storage,"XAUUSDm",true),shared);
+ assert.notEqual(sharedDrawingKey("XAUUSDm",true),sharedDrawingKey("NAS100",true));
+ assert.notEqual(sharedDrawingKey("XAUUSDm",true),sharedDrawingKey("XAUUSDm",false));
+ storage.setItem(sharedDrawingKey("XAUUSDm",true),"[]");
+ assert.deepEqual(loadSharedDrawings(storage,"XAUUSDm",true),[]);
+ assert.ok(map.has("macro-chart-drawings-v2:XAUUSDm:D1"));
+});
+test("cross-timeframe anchors interpolate and project beyond loaded history without changing timestamps",()=>{
+ const times=[100,200,400,500];
+ assert.equal(projectLogicalTime(times,200),1);
+ assert.equal(projectLogicalTime(times,300),1.5);
+ assert.equal(projectLogicalTime(times,0),-.75);
+ assert.equal(projectLogicalTime(times,600),3.75);
+ assert.equal(projectLogicalTime([],100),null);
+ assert.equal(projectLogicalTime([100],200),null);
+ assert.equal(projectLogicalTime(times,NaN),null);
+ const daily=[0,86400,172800],m15=Array.from({length:97},(_,i)=>86400+i*900);
+ assert.equal(projectLogicalTime(daily,86400),1);
+ assert.equal(projectLogicalTime(m15,86400),0);
+ assert.equal(projectLogicalTime(m15,172800),96);
+ assert.equal(projectLogicalTime(m15,0),-96);
 });

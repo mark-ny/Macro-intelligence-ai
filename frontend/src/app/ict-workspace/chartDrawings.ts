@@ -26,6 +26,44 @@ export function sanitizeDrawings(rows:unknown):Drawing[]{
  return result;
 }
 export function readDrawings(key:string):Drawing[]{try{return sanitizeDrawings(JSON.parse(localStorage.getItem(key)??"[]"))}catch{return []}}
+// Exact symbol and feed identity are shared across chart timeframes, not
+// across instruments or providers with different price bases.
+export const sharedDrawingKey=(asset:string,native:boolean)=>"macro-chart-drawings-v3:"+(native?"native:":"institutional:")+asset;
+export const drawingSyncEvent="macro-chart-drawings-changed";
+type DrawingStorage=Pick<Storage,"getItem"|"setItem"|"key"|"length">;
+export function loadSharedDrawings(storage:DrawingStorage,asset:string,native:boolean):Drawing[]{
+ const key=sharedDrawingKey(asset,native);
+ const parse=(raw:string|null)=>{try{return sanitizeDrawings(JSON.parse(raw??"[]"))}catch{return []}};
+ try{
+  const existing=storage.getItem(key);
+  // An explicitly emptied shared library must not resurrect old drawings.
+  if(existing!==null)return parse(existing);
+  const prefix="macro-chart-drawings-v2:"+asset+":";
+  const keys=Array.from({length:storage.length},(_,i)=>storage.key(i)).filter((k):k is string=>k!==null&&k.startsWith(prefix)).sort();
+  const unique=new Map<string,Drawing>();
+  for(const old of keys)for(const drawing of parse(storage.getItem(old)))unique.set(JSON.stringify(drawing),drawing);
+  const rows=[...unique.values()].slice(-200);
+  // Leave old keys untouched as recovery copies.
+  try{storage.setItem(key,JSON.stringify(rows))}catch{/* read-only storage */}
+  return rows;
+ }catch{return []}
+}
+// Convert an anchor's UTC time to the loaded candle logical grid, preserving
+// original coordinates. Missing timestamps between candles are interpolated;
+// outside loaded history, use the nearest observed spacing as an estimate.
+// No placeholder candles are inserted and the data series is not changed.
+export function projectLogicalTime(times:readonly number[],time:number):number|null{
+ if(!Number.isFinite(time)||!times.length)return null;
+ const last=times.length-1;
+ if(last===0)return time===times[0]?0:null;
+ let low=0,high=last;
+ while(low<=high){const mid=(low+high)>>>1;if(times[mid]===time)return mid;if(times[mid]<time)low=mid+1;else high=mid-1}
+ if(low>0&&low<=last){const a=times[low-1],b=times[low];return b>a?low-1+(time-a)/(b-a):null}
+ const span=Math.min(96,last);
+ const edge=low===0?0:last;
+ const step=low===0?(times[span]-times[0])/span:(times[last]-times[last-span])/span;
+ return step>0?edge+(time-times[edge])/step:null;
+}
 export const anchors=(d:Drawing)=>[d.a,...(d.b?[d.b]:[]),...(d.c?[d.c]:[]),...(d.extra??[])];
 export const nearestAnchor=(drawings:Drawing[],p:Pixel,convert:(p:Point)=>Pixel|null):{index:number;anchor:number}|null=>{let result:{index:number;anchor:number}|null=null,dist=14;for(const [i,d] of drawings.entries())for(const [j,a] of anchors(d).entries()){const px=convert(a);if(!px)continue;const distance=Math.hypot(px.x-p.x,px.y-p.y);if(distance<=dist){dist=distance;result={index:i,anchor:j}}}return result};
 export function drawingLevels(d:Drawing):number[]{

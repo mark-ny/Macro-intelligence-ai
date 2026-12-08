@@ -4,11 +4,11 @@ import ChartTemplates from "./ChartTemplates";
 import DrawingToolbar from "./DrawingToolbar";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {createChart,CandlestickSeries,BarSeries,LineSeries,AreaSeries,BaselineSeries,HistogramSeries,ColorType,CrosshairMode,PriceScaleMode,LineStyle} from "lightweight-charts";
-import type {IChartApi,ISeriesApi,IPriceLine,MouseEventParams,Time,UTCTimestamp,IPanePrimitive,IPrimitivePaneRenderer,LogicalRange} from "lightweight-charts";
+import type {IChartApi,ISeriesApi,IPriceLine,MouseEventParams,Time,UTCTimestamp,IPanePrimitive,IPrimitivePaneRenderer,LogicalRange,Logical} from "lightweight-charts";
 import type {IctWorkspace,TerminalSignal} from "@/lib/apiClient";
 import {computeStudy,normalizeBars,heikin,timeOf,studyNames,validStudy} from "./chartStudies";
 import type {Bar,Study,StudyConfig} from "./chartStudies";
-import {drawOverlay,readDrawings,toolList,pointsNeeded,nearestAnchor,advancePlacement,relocateAnchor,hitDrawing} from "./chartDrawings";
+import {drawOverlay,sharedDrawingKey,loadSharedDrawings,drawingSyncEvent,projectLogicalTime,toolList,pointsNeeded,nearestAnchor,advancePlacement,relocateAnchor,hitDrawing} from "./chartDrawings";
 import type {Drawing,Point,Tool} from "./chartDrawings";
 export type FormingBar=Bar&{provisional:true;samples:number;as_of:string};
 export type Props={data:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">;signal?:TerminalSignal|null;frame?:string;liveQuote?:number|null;forming?:FormingBar|null;mt5?:boolean;quoteLabel?:string;syncGroup?:string};
@@ -48,15 +48,28 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
  const [ink,setInk]=useState("#60a5fa"),[width,setWidth]=useState(2),[dashed,setDashed]=useState(false),[note,setNote]=useState(""),[undo,setUndo]=useState<Drawing[][]>([]),[redo,setRedo]=useState<Drawing[][]>([]);
  const [hover,setHover]=useState<Bar|null>(null),[replay,setReplay]=useState<number|null>(null),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(700),[date,setDate]=useState("");
  const sourceKey=(mt5?"native":"institutional")+":"+data.asset+":"+frame;
- const storageKey="macro-chart-drawings-v2:"+data.asset+":"+frame;
+ const storageKey=sharedDrawingKey(data.asset,mt5);
+ const lastShared=useRef<string|null>(null);
  const settingsKey="macro-chart-settings-v1:"+data.asset+":"+frame;
  const bars=useMemo(()=>replay===null?(partial?[...completed,partial]:completed):completed.slice(0,Math.max(1,Math.min(replay,completed.length))),[completed,partial,replay]);
  const [stayDrawing,setStayDrawing]=useState(false);
  const model=useRef({drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay});
  const aiOverlay=useRef<Drawing[]>([]),hoverPoint=useRef<Point|null>(null);
  const lastPaint=useRef(0);
- useEffect(()=>{const timer=window.setTimeout(()=>{setDrawings(readDrawings(storageKey));try{const p=JSON.parse(localStorage.getItem(settingsKey)??"{}");if(["candles","hollow","bars","line","area","baseline","heikin"].includes(p.style))setStyle(p.style);if(p.theme==="light"||p.theme==="dark")setTheme(p.theme);if(["linear","log","percent","indexed"].includes(p.scale))setScale(p.scale);if(typeof p.grid==="boolean")setGrid(p.grid);if(typeof p.magnet==="boolean")setMagnet(p.magnet);if(Array.isArray(p.studies))setStudies(p.studies.filter(validStudy).slice(0,8))}catch{/* use defaults */}setLoaded(true)},0);return()=>window.clearTimeout(timer)},[storageKey,settingsKey]);
- useEffect(()=>{if(loaded)try{localStorage.setItem(storageKey,JSON.stringify(drawings));localStorage.setItem(settingsKey,JSON.stringify({style,theme,studies,scale,grid,magnet}))}catch{/* storage unavailable */}},[loaded,storageKey,settingsKey,drawings,style,theme,studies,scale,grid,magnet]);
+ const times=useMemo(()=>bars.map(b=>timeOf(b.datetime)),[bars]);
+ const drawingTimes=useRef(times);
+ useEffect(()=>{drawingTimes.current=times;engine.current?.redraw()},[times]);
+ useEffect(()=>{const timer=window.setTimeout(()=>{const rows=loadSharedDrawings(localStorage,data.asset,mt5);lastShared.current=JSON.stringify(rows);setDrawings(rows);try{const p=JSON.parse(localStorage.getItem(settingsKey)??"{}");if(["candles","hollow","bars","line","area","baseline","heikin"].includes(p.style))setStyle(p.style);if(p.theme==="light"||p.theme==="dark")setTheme(p.theme);if(["linear","log","percent","indexed"].includes(p.scale))setScale(p.scale);if(typeof p.grid==="boolean")setGrid(p.grid);if(typeof p.magnet==="boolean")setMagnet(p.magnet);if(Array.isArray(p.studies))setStudies(p.studies.filter(validStudy).slice(0,8))}catch{/* use defaults */}setLoaded(true)},0);return()=>window.clearTimeout(timer)},[storageKey,settingsKey,data.asset,mt5]);
+ useEffect(()=>{
+  if(!loaded)return;
+  const sync=()=>{const rows=loadSharedDrawings(localStorage,data.asset,mt5),raw=JSON.stringify(rows);if(raw===lastShared.current)return;lastShared.current=raw;model.current={...model.current,drawings:rows,selected:null,editAnchor:null,pending:[]};setDrawings(rows);setSelected(null);setEditAnchor(null);setPending([]);setUndo([]);setRedo([])};
+  const onStorage=(e:StorageEvent)=>{if(e.key===storageKey)sync()};
+  const onLocal=(e:Event)=>{if((e as CustomEvent).detail===storageKey)sync()};
+  window.addEventListener("storage",onStorage);window.addEventListener(drawingSyncEvent,onLocal);
+  return()=>{window.removeEventListener("storage",onStorage);window.removeEventListener(drawingSyncEvent,onLocal)};
+ },[loaded,storageKey,data.asset,mt5]);
+ useEffect(()=>{if(!loaded)return;const raw=JSON.stringify(drawings);if(raw===lastShared.current)return;lastShared.current=raw;try{localStorage.setItem(storageKey,raw);window.dispatchEvent(new CustomEvent(drawingSyncEvent,{detail:storageKey}))}catch{/* storage unavailable */}},[loaded,storageKey,drawings]);
+ useEffect(()=>{if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify({style,theme,studies,scale,grid,magnet}))}catch{/* storage unavailable */}},[loaded,settingsKey,style,theme,studies,scale,grid,magnet]);
  useEffect(()=>{model.current={drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay};engine.current?.redraw()},[drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay]);
  useEffect(()=>{
   const el=host.current;if(!el)return;
@@ -65,7 +78,9 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
   const plots:Engine["plots"]=[];let pane=1;
   for(const config of studies){const definitions=computeStudy([],config);const paneIndex=definitions.some(p=>p.pane)?pane++:0;definitions.forEach((p,index)=>{const options={color:p.color,title:p.name,priceLineVisible:false,lastValueVisible:true};const series=p.histogram?chart.addSeries(HistogramSeries,options,paneIndex):chart.addSeries(LineSeries,{...options,lineWidth:1},paneIndex);plots.push({series,config,index})})}
   let requestUpdate=()=>{};
-  const convert=(p:Point)=>{const x=chart.timeScale().timeToCoordinate(stamp(p.date)),y=main.priceToCoordinate(p.price);return x===null||y===null?null:{x,y}};
+  const convert=(p:Point)=>{const scale=chart.timeScale(),t=stamp(p.date),y=main.priceToCoordinate(p.price);let x=scale.timeToCoordinate(t);
+   if(x===null){const times=drawingTimes.current;if(model.current.replay!==null&&t>(times.at(-1)??-Infinity))return null;const logical=projectLogicalTime(times,t);if(logical!==null)x=scale.logicalToCoordinate(logical as Logical)}
+   return x===null||y===null||!Number.isFinite(x)||!Number.isFinite(y)?null:{x,y}};
   const renderer:IPrimitivePaneRenderer={draw(target){const m=model.current;drawOverlay(target,{drawings:aiOverlay.current,selected:null,pending:[],hover:null,hidden:false,convert,priceY:p=>main.priceToCoordinate(p)});drawOverlay(target,{drawings:m.drawings,selected:m.selected,pending:m.pending,hover:hoverPoint.current,hidden:m.hidden,convert,priceY:p=>main.priceToCoordinate(p)})}};
   const primitive:IPanePrimitive<Time>={attached:({requestUpdate:update})=>{requestUpdate=update},paneViews:()=>[{zOrder:()=>"top",renderer:()=>renderer}]};
   chart.panes()[0].attachPrimitive(primitive);
@@ -190,7 +205,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
  </div></div>
  <div className="flex flex-wrap gap-1.5"><button className={btn} onClick={fit}>Fit history</button><button className={btn} onClick={()=>{setReplay(null);setPlaying(false);engine.current?.chart.timeScale().scrollToRealTime()}}>Go live</button><button className={btn} onClick={()=>engine.current?.chart.priceScale("right").applyOptions({autoScale:true})}>Auto price</button><input className={btn} aria-label="Go to date" type="date" value={date} onChange={e=>setDate(e.target.value)}/><button className={btn} disabled={!date} onClick={()=>{const i=bars.findIndex(b=>b.datetime.slice(0,10)>=date);if(i>=0)engine.current?.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,i-35),to:i+35} as LogicalRange)}}>Go to</button><button className={btn} onClick={exportCsv}>CSV</button></div>
  <ChartTemplates key={sourceKey} sourceKey={sourceKey} value={{version:1,style,theme,studies,drawings,scale,grid,magnet}} onRestore={p=>{replace(p.drawings);setSelected(null);setTool("cursor");setStyle(p.style as Style);setTheme(p.theme);setStudies(p.studies);setScale(p.scale);setGrid(p.grid);setMagnet(p.magnet)}}/>
- <ChartResearchTools key={storageKey} asset={data.asset} frame={frame} bars={replay===null?completed:bars} replay={replay!==null}/>
- <p className="text-[11px] text-muted">Native TradingView Lightweight Charts engine. Independent Macro tools; no broker orders. Drawings/settings saved locally per instrument/timeframe. Indicators calculated from displayed history (raw OHLC, not Heikin Ashi), provisional candle excluded from CSV and training. Real volume, order flow and VWAP require verified volume data; no fabricated values.</p>
+ <ChartResearchTools key={sourceKey} asset={data.asset} frame={frame} bars={replay===null?completed:bars} replay={replay!==null}/>
+ <p className="text-[11px] text-muted">Native TradingView Lightweight Charts engine. Independent Macro tools; no broker orders. Drawings shared locally across all timeframes for this instrument and feed; settings remain timeframe-specific. Anchor positions outside loaded history are estimated until corresponding native candles are available. Indicators calculated from displayed history (raw OHLC, not Heikin Ashi), provisional candle excluded from CSV and training. Real volume, order flow and VWAP require verified volume data; no fabricated values.</p>
  </div>
 }
