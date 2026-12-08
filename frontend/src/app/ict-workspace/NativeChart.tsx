@@ -8,7 +8,7 @@ import type {IChartApi,ISeriesApi,IPriceLine,MouseEventParams,Time,UTCTimestamp,
 import type {IctWorkspace,TerminalSignal} from "@/lib/apiClient";
 import {computeStudy,normalizeBars,heikin,timeOf,studyNames,validStudy} from "./chartStudies";
 import type {Bar,Study,StudyConfig} from "./chartStudies";
-import {drawOverlay,sharedDrawingKey,loadSharedDrawings,drawingSyncEvent,projectLogicalTime,toolList,pointsNeeded,nearestAnchor,advancePlacement,relocateAnchor,hitDrawing} from "./chartDrawings";
+import {drawOverlay,sharedDrawingKey,loadSharedDrawings,drawingSyncEvent,projectLogicalTime,sanitizeDrawings,toolList,pointsNeeded,nearestAnchor,advancePlacement,relocateAnchor,hitDrawing} from "./chartDrawings";
 import type {Drawing,Point,Tool} from "./chartDrawings";
 export type FormingBar=Bar&{provisional:true;samples:number;as_of:string};
 export type Props={data:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">;signal?:TerminalSignal|null;frame?:string;liveQuote?:number|null;forming?:FormingBar|null;mt5?:boolean;quoteLabel?:string;syncGroup?:string};
@@ -68,7 +68,7 @@ export default function NativeChart({data,signal=null,frame="daily",liveQuote=nu
   window.addEventListener("storage",onStorage);window.addEventListener(drawingSyncEvent,onLocal);
   return()=>{window.removeEventListener("storage",onStorage);window.removeEventListener(drawingSyncEvent,onLocal)};
  },[loaded,storageKey,data.asset,mt5]);
- useEffect(()=>{if(!loaded)return;const raw=JSON.stringify(drawings);if(raw===lastShared.current)return;lastShared.current=raw;try{localStorage.setItem(storageKey,raw);window.dispatchEvent(new CustomEvent(drawingSyncEvent,{detail:storageKey}))}catch{/* storage unavailable */}},[loaded,storageKey,drawings]);
+ useEffect(()=>{if(!loaded)return;const raw=JSON.stringify(sanitizeDrawings(drawings));if(raw===lastShared.current)return;lastShared.current=raw;try{localStorage.setItem(storageKey,raw);window.dispatchEvent(new CustomEvent(drawingSyncEvent,{detail:storageKey}))}catch{/* storage unavailable */}},[loaded,storageKey,drawings]);
  useEffect(()=>{if(loaded)try{localStorage.setItem(settingsKey,JSON.stringify({style,theme,studies,scale,grid,magnet}))}catch{/* storage unavailable */}},[loaded,settingsKey,style,theme,studies,scale,grid,magnet]);
  useEffect(()=>{model.current={drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay};engine.current?.redraw()},[drawings,pending,selected,hidden,tool,magnet,ink,width,dashed,note,editAnchor,bars,stayDrawing,replay]);
  useEffect(()=>{
