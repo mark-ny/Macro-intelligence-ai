@@ -29,3 +29,10 @@ def test_development_only_and_abstention():
     c=g.compare(b,events,t,60,100)
     assert not c["automatic_promotion"]
     assert c["candidate"]["trades"]>0
+
+def test_intermarket_never_backdates():
+    at=datetime(2026,1,5,12,tzinfo=timezone.utc)
+    row={"frozen_at":(at+timedelta(hours=1)).isoformat(),"artifact":{"values":{"DTWEXBGS":{"change":1},"DFII10":{"change":1}}}}
+    assert g.intermarket_at(at,[row]) is None
+    assert g.intermarket_at(at+timedelta(hours=2),[row])=="gold_headwind"
+    assert g.intermarket_at(at+timedelta(days=4),[row]) is None

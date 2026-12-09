@@ -18,6 +18,7 @@ from app.services.intraday_models_service import patterns
 from app.services.intraday_learning_service import SHAPE
 
 VERSION="native-gold-session-specialists-v2"
+CONTEXT_VERSION="native-gold-intermarket-context-v1"
 FRAMES={"M5":4800,"M15":2400,"M30":1500,"H1":1200,"H4":500,"D1":120,"W1":40}
 CONTEXT={"M5":96,"M15":96,"M30":24,"H1":24,"H4":24,"D1":12,"W1":8}
 FORWARD=321
@@ -56,7 +57,22 @@ def frame_context(frames):
         rows.append(context)
     return rows,dict(coverage)
 
-def events(frames):
+def intermarket_at(at,snapshots):
+    """Only snapshots actually observed before the decision are available."""
+    eligible=[r for r in snapshots if feed.parse(r["frozen_at"])<=at]
+    if not eligible:return None
+    latest=max(eligible,key=lambda r:feed.parse(r["frozen_at"]))
+    if at-feed.parse(latest["frozen_at"])>timedelta(days=3):return None
+    values=latest["artifact"].get("values",{})
+    votes=[]
+    for key in ("DTWEXBGS","DGS10","DFII10"):
+        change=values.get(key,{}).get("change")
+        if isinstance(change,(int,float)) and isfinite(change):votes.append(-1 if change>0 else 1 if change<0 else 0)
+    if len(votes)<2:return None
+    total=sum(votes)
+    return "gold_support" if total>0 else "gold_headwind" if total<0 else "mixed"
+
+def events(frames,snapshots=()):
     bars=frames["M15"];native=engine.features(frames);ctx,coverage=frame_context(frames)
     result={}
     for i in range(23,len(bars)):
@@ -74,7 +90,7 @@ def events(frames):
             align="support" if matches>opposition else "oppose" if opposition>matches else "mixed"
             p.update({"session":session(at),"alignment":align,"range_zone":zone,
                       "regime":"volatile" if native[2][i][-1] else "normal",
-                      "native_gate":native[3][i],"frame_votes":context})
+                      "native_gate":native[3][i],"frame_votes":context,"intermarket":intermarket_at(at,snapshots)})
         result[i]=sorted(items,key=lambda p:(-p["rr"],p["model"]))
     return result,native,coverage
 
@@ -99,8 +115,9 @@ def outcome(bars,i,p,end,cost_factor=1.):
 
 def keys(p):
     model=p["model"];side=p["side"]
-    return (f"model|{model}",f"session|{model}|{p['session']}",
+    base=(f"model|{model}",f"session|{model}|{p['session']}",
             f"regime|{model}|{p['regime']}",f"structure|{model}|{side}|{p['alignment']}|{p['range_zone']}")
+    return base+(f"intermarket|{model}|{side}|{p['intermarket']}",) if p.get("intermarket") else base
 
 def learn(bars,items,start,end,prior=None):
     # One chronological outcome per model per horizon; no repeated epoch
@@ -175,8 +192,8 @@ def compare(bars,items,tables,start,end):
             (c["profit_factor"] or 0)>1.5 and stress["net_pct"]>0)
     return {"candidate":c,"incumbent":b,"cost_stress":stress,"status":"review_required" if passed else "no_demonstrated_edge","automatic_promotion":False}
 
-def fit(frames,prior=None):
-    bars=frames["M15"];items,data,coverage=events(frames);split=int(len(bars)*.7)
+def fit(frames,prior=None,snapshots=()):
+    bars=frames["M15"];items,data,coverage=events(frames,snapshots);split=int(len(bars)*.7)
     tables,audit=learn(bars,items,23,split)
     result=compare(bars,items,tables,split,len(bars));result["status"]="historical_"+result["status"]
     q,meta=engine.replay_fit(data,bars,split,prioritized=True)
@@ -189,14 +206,14 @@ def fit(frames,prior=None):
     oldq=engine.qfit(data,bars,len(bars))
     artifact={"version":VERSION,"tables":full,"q":q.tolist(),"incumbent_q":oldq.tolist(),"replay_meta":meta,
               "context":{f:frames[f][-CONTEXT[f]:] for f in FRAMES},"trained_through":bars[-1]["datetime"],
-              "training_hash":digest(frames),"audit":full_audit}
+              "training_hash":digest(frames),"audit":full_audit,"context_snapshot_hash":digest(snapshots)}
     artifact["weight_hash"]=digest({"tables":full,"q":artifact["q"],"incumbent_q":artifact["incumbent_q"]})
     result.update({"coverage":coverage,"frame_counts":{f:len(frames[f]) for f in FRAMES},"development":audit,"training":full_audit,
-                   "training_bars":split,"test_bars":len(bars)-split,"test_start":bars[split]["datetime"],
+                   "intermarket_training_contexts":sum(k.startswith("intermarket|") for k in full),"training_bars":split,"test_bars":len(bars)-split,"test_start":bars[split]["datetime"],
                    "test_end":bars[-1]["datetime"],"selection":"research_only_keep_incumbent"})
     return artifact,result
 
-def forward(artifact,frozen):
+def forward(artifact,frozen,snapshots=()):
     merged={}
     for frame,ctx in artifact["context"].items():
         if not ctx:return None
@@ -205,7 +222,7 @@ def forward(artifact,frozen):
     if len(bars)-start<FORWARD:return None
     end=start+FORWARD;merged["M15"]=bars[:end]
     if digest({k:artifact[k] for k in ("tables","q","incumbent_q")})!=artifact["weight_hash"]:raise ValueError("FrozenWeightsChanged")
-    items,data,coverage=events(merged);q=np.asarray(artifact["q"]);oldq=np.asarray(artifact["incumbent_q"])
+    items,data,coverage=events(merged,snapshots);q=np.asarray(artifact["q"]);oldq=np.asarray(artifact["incumbent_q"])
     if q.shape!=SHAPE or oldq.shape!=SHAPE or not np.isfinite(q).all() or not np.isfinite(oldq).all():raise ValueError("InvalidWeights")
     result=compare(merged["M15"],items,artifact["tables"],start,end)
     old=engine.evaluate(data,merged["M15"],oldq,start,end)
@@ -227,7 +244,17 @@ def intermarket_snapshot():
     rows=db.table("market_prices").select("date,close").eq("asset","NQ").lt("date",now.date().isoformat()).order("date",desc=True).limit(2).execute().data
     if len(rows)==2 and (now.date()-date.fromisoformat(rows[0]["date"])).days<=7:
         out["QQQ_proxy"]={"date":rows[0]["date"],"change_pct":100*(float(rows[0]["close"])/float(rows[1]["close"])-1),"observed_at":feed.iso(now)}
-    return {"values":out,"basis":"latest stored dollar index proxy, yields and QQQ; not vintage backtest or silver/DXY futures","historical_training":False}
+    return {"values":out,"basis":"Timestamped observed USD broad index proxy, yields and QQQ; no backdated vintages or silver/DXY futures","historical_training":False}
+
+def capture_context(db,sym):
+    now=feed.now();snapshot=intermarket_snapshot()
+    row={"dataset":feed.dataset(),"symbol":sym,"version":CONTEXT_VERSION,"observation_date":now.date().isoformat(),
+         "frozen_at":feed.iso(now),"artifact":snapshot,"historical":{"scope":"observed_intermarket_context"}}
+    # One immutable first observation per UTC date. Never overwrite a vintage.
+    if snapshot["values"]:
+        db.table("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute()
+    rows=db.table("broker_learning_cohorts").select("frozen_at,artifact").eq("dataset",feed.dataset()).eq("symbol",sym).eq("version",CONTEXT_VERSION).order("frozen_at",desc=True).limit(120).execute().data
+    return rows,snapshot
 
 LOCK=asyncio.Lock()
 async def refresh():
@@ -235,11 +262,12 @@ async def refresh():
     async with LOCK:
         try:
             db=get_supabase();sym=engine.symbol()
+            snapshots,snapshot=await asyncio.to_thread(capture_context,db,sym)
             def query(fields="*"):
                 return db.table("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",sym).eq("version",VERSION).order("frozen_at",desc=True)
             rows=await asyncio.to_thread(lambda:query().limit(1).execute().data);latest=rows[0] if rows else None
             if latest and latest["forward"] is None:
-                r=await asyncio.to_thread(forward,latest["artifact"],latest["frozen_at"])
+                r=await asyncio.to_thread(forward,latest["artifact"],latest["frozen_at"],snapshots)
                 if r is None:return {"state":"collecting_forward","asset_errors":{}}
                 await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").update({"forward":r,"evaluated_at":feed.iso(feed.now())}).eq("id",latest["id"]).is_("evaluated_at","null").execute())
             frames=await asyncio.to_thread(lambda:{f:engine.read(f,n) for f,n in FRAMES.items()})
@@ -247,8 +275,9 @@ async def refresh():
             if len(bars)<1200 or any(len(frames[f])<3 for f in FRAMES):return {"state":"collecting_history","asset_errors":{}}
             if feed.now()-feed.parse(bars[-1]["datetime"])>timedelta(days=4):return {"state":"stale_history","asset_errors":{}}
             if latest and sum(b["datetime"]>latest["artifact"]["trained_through"] for b in bars)<RETRAIN:return {"state":"awaiting_new_bars","asset_errors":{}}
-            artifact,historical=await asyncio.to_thread(fit,frames,latest["artifact"] if latest else None)
-            historical["intermarket"]=await asyncio.to_thread(intermarket_snapshot)
+            artifact,historical=await asyncio.to_thread(fit,frames,latest["artifact"] if latest else None,snapshots)
+            historical["intermarket"]=snapshot
+            historical["intermarket"]["snapshot_count"]=len(snapshots)
             row={"dataset":feed.dataset(),"symbol":sym,"version":VERSION,"observation_date":bars[-1]["datetime"][:10],
                  "frozen_at":feed.iso(feed.now()),"artifact":artifact,"historical":historical}
             await asyncio.to_thread(lambda:db.table("broker_learning_cohorts").upsert(row,on_conflict="dataset,symbol,version,observation_date",ignore_duplicates=True).execute())
