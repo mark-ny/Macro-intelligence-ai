@@ -91,7 +91,12 @@ def load():
             if r["version"] not in seen:seen[r["version"]]={"version":r["version"],"frozen_at":r["frozen_at"],"state":cohort_state(r)}
         assets.append({"asset":asset,"last_run":runs[0]["created_at"] if runs else None,"runs_by_day":dict(days),"models":list(latest.values()),"evaluation":{**summarize(rows),"pending":pending},"cohorts":list(seen.values())})
     strategy_rows=db.table("strategy_lab_positions").select("asset,strategy,observation_date,state,net_pnl_usd").eq("status","closed").order("observation_date",desc=True).limit(500).execute().data
-    return {"checked_at":now.isoformat(),"assets":assets,"strategy_comparison":strategy_comparison(strategy_rows),"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
+    from app.services.gold_broker_learning import symbol
+    from app.services import tickerall_service as feed
+    daily=db.table("price_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("asset","XAUUSD").eq("version","gold-risk-double-q-v1").order("frozen_at",desc=True).limit(1).execute().data
+    native=db.table("broker_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version","native-gold-session-specialists-v2").order("frozen_at",desc=True).limit(1).execute().data if feed.configured() and symbol() else []
+    gold_review={"daily":daily[0] if daily else None,"native":native[0] if native else None,"production_policy":"unchanged","automatic_promotion":False}
+    return {"gold_review":gold_review,"checked_at":now.isoformat(),"assets":assets,"strategy_comparison":strategy_comparison(strategy_rows),"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
 
 @ttl_cache(seconds=120)
 async def report():

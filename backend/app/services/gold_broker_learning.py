@@ -309,7 +309,7 @@ def forward(artifact,frozen,instrument=None):
     return r
 def cohorts(fields="*"):
     return scoped("broker_learning_cohorts").select(fields).eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",VERSION).order("observation_date",desc=True)
-async def refresh():
+async def _refresh():
     if not feed.configured() or not symbol():return {"state":"disabled","asset_errors":{}}
     async with LOCK:
         try:
@@ -367,3 +367,11 @@ def report():
     rows=cohorts("id,observation_date,frozen_at,historical,forward").limit(5).execute().data
     return {"state":"ready" if rows else "collecting_history","symbol":symbol(),"counts":counts,"required_m15":MIN,"rules_tested":len(GRID),"forward_required":FUTURE,"history":rows,"automatic_promotion":False,
       "methodology":"Native M15/H1/H4 completed bars. 24 fixed rule variants. Full bar spread plus allowance per turnover when known, 5bps floor/fallback. Frozen prospective test; no real fills or production promotion."}
+
+async def refresh():
+    result=await _refresh()
+    from app.services.gold_session_specialists import refresh as refresh_specialists
+    specialist=await refresh_specialists()
+    result["session_specialists"]=specialist
+    result["asset_errors"]={**result.get("asset_errors",{}),**specialist.get("asset_errors",{})}
+    return result
