@@ -98,7 +98,8 @@ def load():
     def entry_row(version):
         return db.table("broker_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",version).order("frozen_at",desc=True).limit(1).execute().data if feed.configured() and symbol() else []
     entry=entry_row("native-gold-adaptive-entry-v1");progress=entry_row("native-gold-adaptive-progress-v1")
-    gold_review={"entry":entry[0] if entry else None,"progress":progress[0] if progress else None,"daily":daily[0] if daily else None,"native":native[0] if native else None,"production_policy":"unchanged","automatic_promotion":False}
+    pooled=db.table("price_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("asset","XAUUSD").eq("version","gold-risk-double-q-pooled-v2").order("frozen_at",desc=True).limit(1).execute().data
+    gold_review={"pooled":pooled[0] if pooled else None,"entry":entry[0] if entry else None,"progress":progress[0] if progress else None,"daily":daily[0] if daily else None,"native":native[0] if native else None,"production_policy":"unchanged","automatic_promotion":False}
     return {"gold_review":gold_review,"checked_at":now.isoformat(),"assets":assets,"strategy_comparison":strategy_comparison(strategy_rows),"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
 
 @ttl_cache(seconds=120)

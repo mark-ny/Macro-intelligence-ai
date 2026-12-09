@@ -168,5 +168,8 @@ async def refresh_learning(asset):
         from app.services.gold_risk_learning import refresh
         challenger=await refresh()
         result["risk_challenger"]=challenger
-        result["asset_errors"]={**result.get("asset_errors",{}),**challenger.get("asset_errors",{})}
+        from app.services.gold_pooled_learning import refresh as refresh_pooled
+        pooled=await refresh_pooled()
+        result["pooled_challenger"]=pooled
+        result["asset_errors"]={**result.get("asset_errors",{}),**challenger.get("asset_errors",{}),**pooled.get("asset_errors",{})}
     return result
