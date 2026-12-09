@@ -56,10 +56,11 @@ def simulate(bars,i,p,end,variant,cost_factor=1.):
                 else:continue
             risk=side*(entry-stop)*100/entry
             upside=side*(target-entry)*100/entry
-            entry_cost=engine.cost(b)*cost_factor
+            base_cost=engine.cost(b)
+            entry_cost=base_cost*cost_factor
             # Actual next-open/limit entry must have positive net target
             # and at least 1.25 reward-to-risk including conservative costs.
-            if risk<=0 or (upside-2*entry_cost)/(risk+2*entry_cost)<1.25:
+            if risk<=0 or (upside-2*base_cost)/(risk+2*base_cost)<1.25:
                 return {"net":None,"r":None,"reason":"net_rr_rejected","last":j,"spread_known":0,"spread_total":0}
             spread_known=int(b.get("spread") is not None);spread_total=1
         hit_stop=b["low"]<=stop if side==1 else b["high"]>=stop

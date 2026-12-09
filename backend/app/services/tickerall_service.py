@@ -264,10 +264,23 @@ async def request_window(symbol,frame,start,end):
     rows=normalize(p,symbol,frame,start,end,now())
     reason=p.get("stopReason")
     return rows,{"coverage":p["coverage"],"truncated":p["truncated"],"stop_reason":reason if reason in ("floor","deadline","unsupported","error") else "other","count":len(rows),"from":iso(start),"to":iso(end)}
+def preserve_spreads(rows,known):
+    # A provider refresh without spread must not erase a previously observed
+    # spread for exactly the same dataset, symbol, frame and candle timestamp.
+    return [{**r,"spread":known.get(parse(r["bar_start"]))} if r.get("spread") is None and parse(r["bar_start"]) in known else r for r in rows]
+
 def store(symbol,frame,rows):
     db=get_supabase()
     for i in range(0,len(rows),250):
-        db.table("broker_candles").upsert([{"dataset":dataset(),"symbol":symbol,"timeframe":frame,**r} for r in rows[i:i+250]],on_conflict="dataset,symbol,timeframe,bar_start").execute()
+        chunk=rows[i:i+250]
+        missing=[r["bar_start"] for r in chunk if r.get("spread") is None]
+        known={}
+        # Bounded exact-key lookups, never borrow an adjacent candle spread.
+        for j in range(0,len(missing),50):
+            prior=filt(db.table("broker_candles").select("bar_start,spread"),symbol,frame).in_("bar_start",missing[j:j+50]).execute().data
+            known.update({parse(r["bar_start"]):r["spread"] for r in prior if r.get("spread") is not None})
+        chunk=preserve_spreads(chunk,known)
+        db.table("broker_candles").upsert([{"dataset":dataset(),"symbol":symbol,"timeframe":frame,**r} for r in chunk],on_conflict="dataset,symbol,timeframe,bar_start").execute()
 def filt(q,symbol,frame):return q.eq("dataset",dataset()).eq("symbol",symbol).eq("timeframe",frame)
 def job(symbol,frame):
     rows=filt(get_supabase().table("broker_history_jobs").select("*"),symbol,frame).limit(1).execute().data

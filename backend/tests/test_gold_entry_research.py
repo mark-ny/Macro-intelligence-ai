@@ -27,3 +27,16 @@ def test_positive_local_context_can_overcome_weak_root():
     p=setup();k=g.keys(p,"open")
     t={k[0]:{"n":20,"r":-1},k[1]:{"n":10,"r":4}}
     assert g.score(p,"open",t)>0 and g.pick([p],t,0)[1]=="open"
+
+def test_preserve_exact_spread_only():
+    from app.services import tickerall_service as feed
+    a="2026-01-05T00:00:00+00:00";b="2026-01-05T00:15:00+00:00"
+    known={feed.parse(a):.2}
+    rows=feed.preserve_spreads([{"bar_start":a,"spread":None},{"bar_start":b,"spread":None},{"bar_start":a,"spread":.3}],known)
+    assert [x["spread"] for x in rows]==[.2,None,.3]
+
+def test_stress_preserves_entry_sample():
+    b=bars();p=setup();p["target"]=102.85
+    a=g.simulate(b,0,p,len(b),"open",1)
+    s=g.simulate(b,0,p,len(b),"open",2)
+    assert a["reason"]==s["reason"]=="target" and s["net"]<a["net"]
