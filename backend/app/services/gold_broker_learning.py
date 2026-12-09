@@ -373,5 +373,8 @@ async def refresh():
     from app.services.gold_session_specialists import refresh as refresh_specialists
     specialist=await refresh_specialists()
     result["session_specialists"]=specialist
-    result["asset_errors"]={**result.get("asset_errors",{}),**specialist.get("asset_errors",{})}
+    from app.services.gold_entry_research import refresh as refresh_entry
+    entry=await refresh_entry()
+    result["adaptive_entry"]=entry
+    result["asset_errors"]={**result.get("asset_errors",{}),**specialist.get("asset_errors",{}),**entry.get("asset_errors",{})}
     return result

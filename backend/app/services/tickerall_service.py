@@ -481,7 +481,7 @@ def prioritize_recent(symbol,operation,frame):
     # This is an age-based fetch priority, not proof that a market was open.
     if t.weekday()>=5:return operation,frame
     candidates=[]
-    for f,hours in (("M15",4),("H1",8),("H4",12),("D1",72)):
+    for f,hours in (("M5",4),("M15",4),("M30",8),("H1",8),("H4",12),("D1",96),("W1",240)):
         data=filt(db.table("broker_candles").select("bar_start"),symbol,f).order("bar_start",desc=True).limit(1).execute().data
         age=(t-parse(data[0]["bar_start"])).total_seconds()/3600 if data else 10000
         if age>hours:candidates.append((age/hours,f))
@@ -522,6 +522,10 @@ async def scheduled():
         # learning bootstrap is busy, do not increase the provider budget.
         if not result.get("asset_errors") and not any(x.get("asset_errors") for x in bootstrap) and len(bootstrap)<2:
             mop,mframe=maintenance_plan(slot)
+            # Reserve alternating slots for the weakest specialist coverage.
+            # Retain the ordinary all-frame rotation on the other slots.
+            if slot%4==1:mop,mframe="repair","M5"
+            elif slot%4==3:mop,mframe="recent","M30"
             if (mop,mframe)!=(operation,frame):
                 try:
                     extra=await (recent(symbol,mframe) if mop=="recent" else repair_recent_gap(symbol,mframe,slot//18))

@@ -63,7 +63,7 @@ def native_freshness():
     if nasdaq.enabled():
         sources.append(("marginpad",nasdaq.dataset(),nasdaq.symbol()))
     for provider,dataset,symbol in sources:
-        for frame,threshold in (("M15",4),("H1",8),("H4",12)):
+        for frame,threshold in ((("M5",4),("M15",4),("M30",8),("H1",8),("H4",12),("D1",96),("W1",240)) if provider=="tickerall" else (("M15",4),("H1",8),("H4",12))):
             rows=db.table("broker_candles").select("bar_start").eq("dataset",dataset).eq("symbol",symbol).eq("timeframe",frame).order("bar_start",desc=True).limit(1).execute().data
             last=rows[0]["bar_start"] if rows else None
             age=round((now-timestamp(last)).total_seconds()/3600,2) if last else None
@@ -95,7 +95,10 @@ def load():
     from app.services import tickerall_service as feed
     daily=db.table("price_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("asset","XAUUSD").eq("version","gold-risk-double-q-v1").order("frozen_at",desc=True).limit(1).execute().data
     native=db.table("broker_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version","native-gold-session-specialists-v2").order("frozen_at",desc=True).limit(1).execute().data if feed.configured() and symbol() else []
-    gold_review={"daily":daily[0] if daily else None,"native":native[0] if native else None,"production_policy":"unchanged","automatic_promotion":False}
+    def entry_row(version):
+        return db.table("broker_learning_cohorts").select("version,observation_date,frozen_at,historical,forward").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("version",version).order("frozen_at",desc=True).limit(1).execute().data if feed.configured() and symbol() else []
+    entry=entry_row("native-gold-adaptive-entry-v1");progress=entry_row("native-gold-adaptive-progress-v1")
+    gold_review={"entry":entry[0] if entry else None,"progress":progress[0] if progress else None,"daily":daily[0] if daily else None,"native":native[0] if native else None,"production_policy":"unchanged","automatic_promotion":False}
     return {"gold_review":gold_review,"checked_at":now.isoformat(),"assets":assets,"strategy_comparison":strategy_comparison(strategy_rows),"research_only":True,"methodology":"UTC run dates; latest 200 resolved version-2 ICT records per asset, not realized trades. Drift compares two adjacent 30-record windows and is descriptive. Frozen cohorts wait for genuinely new bars."}
 
 @ttl_cache(seconds=120)
