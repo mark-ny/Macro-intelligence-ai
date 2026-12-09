@@ -128,7 +128,7 @@ def forward_sample(artifact,bars,frozen_at):
                    "start":future[0]["datetime"],"end":future[-1]["datetime"],"evaluation_hash":digest(future)})
     return result
 
-async def refresh_learning(asset):
+async def _refresh_learning(asset):
     db=get_supabase();now=datetime.now(timezone.utc)
     try:
         bars=clean_bars(await get_stored_bars(asset),now)[-MAX_BARS:]
@@ -161,3 +161,12 @@ async def get_learning(asset):
             "forward_cohorts":len(completed),"forward_steps":sum(r["forward"]["steps"] for r in completed),
             "automatic_promotion":False,"retrain_new_bars":RETRAIN_BARS,"prospective_bars_required":FORWARD_BARS,
             "methodology":"Frozen multi-horizon Q-learning with 5/20/60-session price returns, volatility and trend-efficiency regimes, confirmed-structure action mask and position state. Evaluates frozen weights on 31 strictly post-freeze completed bars, then retrains only after 60 new bars. All artifacts preserved; no production weights changed. Provider history may be revised; diagnostic returns are not live executions."}
+
+async def refresh_learning(asset):
+    result=await _refresh_learning(asset)
+    if asset=="XAUUSD":
+        from app.services.gold_risk_learning import refresh
+        challenger=await refresh()
+        result["risk_challenger"]=challenger
+        result["asset_errors"]={**result.get("asset_errors",{}),**challenger.get("asset_errors",{})}
+    return result
