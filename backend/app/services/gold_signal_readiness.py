@@ -109,6 +109,18 @@ async def report():
         allowed = guard.get("allowed") is True
     except Exception:
         allowed = False
-    return assess(now=now, paper_row=row, raw_radar=raw, quote=quote,
-                  native_bars=bars, news_allowed=allowed,
-                  calendar_state=session_state)
+    result = assess(now=now, paper_row=row, raw_radar=raw, quote=quote,
+                    native_bars=bars, news_allowed=allowed,
+                    calendar_state=session_state)
+    proposals = raw.get("qualified") or []
+    if proposals:
+        from app.services import gold_paper_adaptive_cycle as cycle
+        try:
+            result["adaptive_shadow"] = await asyncio.to_thread(cycle.shadow_vote, proposals[0])
+        except Exception:
+            result["adaptive_shadow"] = {"state": "shadow_evidence_unavailable",
+                                         "decision": "no_vote", "real_orders": False}
+    else:
+        result["adaptive_shadow"] = {"state": "no_research_proposal",
+                                     "decision": "no_vote", "real_orders": False}
+    return result
