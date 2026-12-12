@@ -90,3 +90,41 @@ def test_weak_context_remains_paper_wait():
 def test_policy_version_stable_and_distinct():
     assert learner.scope_version("abc") == learner.scope_version("abc")
     assert learner.scope_version("abc") != learner.scope_version("def")
+
+def test_shadow_votes_only_after_freeze_and_never_changes_policy(monkeypatch):
+    from types import SimpleNamespace
+    rows = sample(50)
+    artifact, _ = learner.train(rows, T + timedelta(days=60))
+    frozen = (T + timedelta(days=60)).isoformat()
+    class Query:
+        def order(self, *_args, **_kwargs):return self
+        def limit(self, *_args, **_kwargs):return self
+        def execute(self):return SimpleNamespace(data=[
+            {"artifact":artifact, "frozen_at":frozen}])
+    monkeypatch.setattr(learner.feed, "configured", lambda: True)
+    monkeypatch.setattr(learner.engine, "symbol", lambda: "XAUUSD")
+    monkeypatch.setattr(learner, "get_supabase", lambda: object())
+    monkeypatch.setattr(learner, "cohort_query", lambda *_args: Query())
+    proposal = {
+        "policy_id": "gold:test", "model": "turtle_soup",
+        "side": 1, "entry_regime": "aligned_normal",
+        "confirmed_at": (T + timedelta(days=61)).isoformat()
+    }
+    r = learner.shadow_vote(proposal)
+    assert r["state"] == "frozen_shadow_scored"
+    assert r["context_samples"] >= 8
+    assert r["decision"] in ("paper_select", "paper_wait")
+    assert r["weight_hash"] == artifact["weight_hash"]
+    assert r["automatic_promotion"] is False and r["real_orders"] is False
+    prior = learner.shadow_vote({**proposal, "confirmed_at": frozen})
+    assert prior["state"] == "proposal_not_after_freeze"
+    bad = deepcopy(artifact)
+    bad["weight_hash"] = "0000"
+    monkeypatch.setattr(learner, "cohort_query",
+                        lambda *_args: type("B", (), {
+                            "order":lambda self,*a,**k:self,
+                            "limit":lambda self,*a,**k:self,
+                            "execute":lambda self:SimpleNamespace(data=[{
+                                "artifact":bad, "frozen_at":frozen}])
+                        })())
+    assert learner.shadow_vote(proposal)["state"] == "frozen_artifact_invalid"

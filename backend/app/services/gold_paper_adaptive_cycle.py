@@ -189,6 +189,52 @@ def cohort_query(db, policy_id):
             .eq("dataset", feed.dataset()).eq("symbol", engine.symbol())
             .eq("version", scope_version(policy_id)))
 
+def shadow_vote(candidate):
+    """Separate read-only vote; never modifies the existing selected paper policy.
+
+    Can only score a proposal confirmed after a training freeze. Candidate
+    source must provide the current model policy and entry-time context.
+    """
+    disabled = {"state": "collecting_challenger", "decision": "no_vote",
+                "automatic_promotion": False, "real_orders": False}
+    if (not feed.configured() or not engine.symbol() or
+            not isinstance(candidate, dict) or not candidate.get("policy_id")):
+        return disabled
+    required = ("model", "side", "confirmed_at", "policy_id")
+    if any(k not in candidate for k in required):
+        return {**disabled, "state": "missing_entry_context"}
+    proposal_time = parse(candidate["confirmed_at"])
+    if proposal_time is None:
+        return {**disabled, "state": "unknown_proposal_timestamp"}
+    policy = candidate["policy_id"]
+    row = (cohort_query(get_supabase(), policy).order(
+        "frozen_at", desc=True).limit(1).execute().data or [])
+    if not row:
+        return disabled
+    latest = row[0]
+    artifact = latest["artifact"]
+    frozen = parse(latest["frozen_at"])
+    if (artifact.get("policy_id") != policy or frozen is None or
+            digest(artifact["weights"]) != artifact["weight_hash"]):
+        return {**disabled, "state": "frozen_artifact_invalid"}
+    if proposal_time <= frozen:
+        return {**disabled, "state": "proposal_not_after_freeze"}
+    family = f"{candidate['model']}|{candidate['side']}|*"
+    if family not in artifact["weights"]:
+        return {**disabled, "state": "model_context_unseen"}
+    item = {"model": candidate["model"], "side": candidate["side"],
+            "regime": candidate.get("entry_regime") or "unclassified"}
+    vote = score(artifact["weights"], item)
+    return {
+        "state": "frozen_shadow_scored" if vote["expected_net_r"] is not None else "insufficient_context",
+        "decision": vote["decision"], "expected_observed_net_r": vote["expected_net_r"],
+        "context_samples": vote["samples"], "context": vote["context"],
+        "trained_at": latest["frozen_at"], "weight_hash": artifact["weight_hash"],
+        "automatic_promotion": False, "real_orders": False,
+        "note": "Learned only from previously selected virtual trades; research preference, not a calibrated probability or live-trading instruction."
+    }
+
+
 def journal(db, now):
     return (db.table("broker_paper_journal")
             .select("event_id,event_at,kind,payload")
