@@ -42,7 +42,7 @@ export default function GoldSignalReadinessCard(){
   }catch(e){setError(e instanceof Error?e.message:"Signal check unavailable")}
   finally{setBusy(false)}
  },[]);
- useEffect(()=>{void load()},[load]);
+ useEffect(()=>{const timer=setTimeout(()=>void load(),0);return()=>clearTimeout(timer)},[load]);
  return <section className="space-y-3 rounded-xl border border-border bg-panel p-4">
   <div className="flex flex-wrap justify-between gap-2">
    <div><h2 className="text-lg font-semibold">Gold entry, exit &amp; live-readiness checks</h2>
