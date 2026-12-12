@@ -39,7 +39,7 @@ export default function GoldAdaptiveCycleCard(){
   try{setData(await request<Cycle>("paper/learning-cycle"));setError("")}
   catch(e){setError(e instanceof Error?e.message:"Cannot load learning cycle")}
  },[]);
- useEffect(()=>{void load()},[load]);
+ useEffect(()=>{const timer=setTimeout(()=>void load(),0);return()=>clearTimeout(timer)},[load]);
  async function train(){
   setBusy(true);setError("");
   try{
