@@ -225,6 +225,13 @@ async def admin_paper_learning_cycle_refresh():
     return await cycle.refresh()
 
 
+@router.get("/admin/gold-signal-readiness",dependencies=[Depends(verify_admin)])
+async def gold_signal_readiness():
+    """Research-only full trade-plan envelope, never a broker order."""
+    from app.services import gold_signal_readiness as readiness
+    return await readiness.report()
+
+
 @router.get("/admin/nasdaq-learning",dependencies=[Depends(verify_admin)])
 async def nasdaq_learning_status():
     from app.services import nasdaq_broker_learning as nasdaq
