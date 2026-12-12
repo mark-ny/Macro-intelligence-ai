@@ -61,4 +61,8 @@ def test_invalid_evidence_excluded():
     no_policy["payload"].pop("policy_id")
     future_close = event(3)
     future_close["payload"]["closed_at"] = (T + timedelta(days=300)).isoformat()
-    assert coach.summarize([bad, no_policy, future_close], T + timedelta(days=10))["terminal_events"] == 0
+    report = coach.summarize([bad, no_policy, future_close], T + timedelta(days=10))
+    assert report["terminal_events"] == 1  # Invalid settled event remains auditable.
+    cohort = report["policies"][0]
+    assert cohort["known_market_outcomes"] == 0 and cohort["mean_net_r"] is None
+    assert cohort["exit_reasons"]["invalid_outcome_data"] == 1
