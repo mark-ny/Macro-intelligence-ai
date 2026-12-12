@@ -7,11 +7,12 @@ type Preview={action:"BUY"|"SELL";model:string;policy_id:string;
  entry:number;stop_loss:number;take_profit:number;estimated_net_rr:number;
  quote_at:string;expires_at:string;reason:string;basis:string};
 type Shadow={state:string;decision:string;expected_observed_net_r?:number|null;context_samples?:number;trained_at?:string;note?:string};
+type Spread={samples:number;median_bps:number|null;maximum_bps:number|null;actual_fill_verified:boolean;basis:string};
 type Signal={action:"BUY"|"SELL"|"WAIT";reason:string;preview:Preview|null;
  model_outcomes?:number;model_distinct_days?:number;
  model_mean_net_r?:number|null;model_drift?:string;
  checks?:Record<string,boolean>;real_orders:boolean;research_only:boolean;
- execution:string;methodology?:string;adaptive_shadow?:Shadow};
+ execution:string;methodology?:string;adaptive_shadow?:Shadow;observed_quote_spreads?:Spread|null};
 const fmt=(n:number|null|undefined)=>n==null?"—":n.toLocaleString(undefined,{maximumFractionDigits:3});
 const human=(s:string)=>s.replaceAll("_"," ");
 const names:Record<string,string>={
@@ -69,6 +70,11 @@ export default function GoldSignalReadinessCard(){
     <p className="font-semibold">Adaptive model shadow vote (no trading impact)</p>
     <p className="mt-1">{human(signal.adaptive_shadow.state)} · {human(signal.adaptive_shadow.decision)} · training-context samples {signal.adaptive_shadow.context_samples??0} · learned net reward {fmt(signal.adaptive_shadow.expected_observed_net_r)}R.</p>
     <p className="mt-1 text-muted">{signal.adaptive_shadow.note??"Waiting for a frozen model and a new independent research setup."}</p>
+   </div>}
+   {signal.observed_quote_spreads&&<div className="rounded-lg border border-border p-3 text-xs">
+    <p className="font-semibold">Observed native quote-spread samples</p>
+    <p className="mt-1">{signal.observed_quote_spreads.samples} independent hourly observations · median {fmt(signal.observed_quote_spreads.median_bps)} basis points · maximum {fmt(signal.observed_quote_spreads.maximum_bps)} basis points.</p>
+    <p className="mt-1 text-muted">Sampled bid/ask prices only—not verified trade fills and never substituted for missing historical bar spreads.</p>
    </div>}
    {signal.checks&&<><p className="text-sm font-semibold">Evidence required before any supervised pilot</p>
     <div className="grid gap-2 sm:grid-cols-2">{Object.entries(names).map(([key,title])=><div key={key} className="flex items-start gap-2 text-xs">
