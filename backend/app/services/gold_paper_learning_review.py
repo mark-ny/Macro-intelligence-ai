@@ -64,6 +64,8 @@ def summarize(rows, as_of):
                  and _number(p.get("risk_usd")) and p["risk_usd"] > 0)
         # Operator-initiated and risk-guard exits are operational evidence,
         # not proof that an entry pattern's market direction was wrong.
+        if kind == "closed" and not known:
+            label = "invalid_outcome_data"
         eligible = bool(known and label not in ("operator_or_risk_guard",))
         valid.append({
             "policy_id": pid, "model": str(p.get("model") or "unknown"),
