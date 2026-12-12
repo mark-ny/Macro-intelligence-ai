@@ -35,7 +35,7 @@ def assess(*, now, paper_row, raw_radar, quote, native_bars, news_allowed, calen
         reason = "insufficient_prospective_model_evidence"
     elif not news_allowed:
         reason = "news_protection_not_clear"
-    elif calendar_state in ("reviewed_closed", "review_required"):
+    elif calendar_state != "reviewed_open":
         reason = "session_not_approved"
     elif not paper.quote_valid(quote, now):
         reason = "no_fresh_executable_bid_ask"
@@ -75,7 +75,7 @@ def assess(*, now, paper_row, raw_radar, quote, native_bars, news_allowed, calen
             "native_bar_spreads_measured": len(bars) >= 50 and spread_known == len(bars),
             "fresh_bid_ask": paper.quote_valid(quote, now),
             "news_guard_clear": bool(news_allowed),
-            "calendar_not_blocked": calendar_state not in ("reviewed_closed", "review_required"),
+            "calendar_reviewed_open": calendar_state == "reviewed_open",
             "real_fill_costs_verified": False,
             "independent_live_broker_validation": False,
             "explicit_live_order_approval": False
