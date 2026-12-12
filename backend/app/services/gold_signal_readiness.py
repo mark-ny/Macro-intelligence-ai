@@ -102,8 +102,13 @@ async def report():
         quote = stream.snapshot().get("quotes", {}).get(learning.symbol())
         bars = learning.read("M15", 100)
         session = calendar.status(learning.symbol(), now)
-        return row, raw, quote, bars, session.get("state")
-    row, raw, quote, bars, session_state = await asyncio.to_thread(read)
+        try:
+            from app.services import provider_health_history as health
+            spread_history = health.report("tickerall", now).get("quote_spread_evidence")
+        except Exception:
+            spread_history = None
+        return row, raw, quote, bars, session.get("state"), spread_history
+    row, raw, quote, bars, session_state, quote_spreads = await asyncio.to_thread(read)
     try:
         guard = await news.check(now)
         allowed = guard.get("allowed") is True
@@ -112,6 +117,7 @@ async def report():
     result = assess(now=now, paper_row=row, raw_radar=raw, quote=quote,
                     native_bars=bars, news_allowed=allowed,
                     calendar_state=session_state)
+    result["observed_quote_spreads"] = quote_spreads
     proposals = raw.get("qualified") or []
     if proposals:
         from app.services import gold_paper_adaptive_cycle as cycle
