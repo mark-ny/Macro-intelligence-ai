@@ -200,6 +200,13 @@ async def paper_diagnostics():
     return await asyncio.to_thread(load)
 
 
+@router.get("/admin/paper/learning-review",dependencies=[Depends(verify_admin)])
+async def paper_learning_review():
+    """Read-only post-trade diagnosis; never triggers retraining or orders."""
+    from app.services import gold_paper_learning_review as review
+    return await asyncio.to_thread(review.report)
+
+
 @router.get("/admin/nasdaq-learning",dependencies=[Depends(verify_admin)])
 async def nasdaq_learning_status():
     from app.services import nasdaq_broker_learning as nasdaq
