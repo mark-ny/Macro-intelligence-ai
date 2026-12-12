@@ -133,6 +133,8 @@ jobs:
           refresh telegram/assistant-connection || failed=1
           refresh broker-data || failed=1
           refresh broker-data/learning || failed=1
+          # Train only policy-isolated, research-only Gold virtual-outcome challengers.
+          refresh broker-data/paper-learning || failed=1
           if refresh marginpad; then
             refresh marginpad/learning || failed=1
             refresh marginpad/validation || failed=1

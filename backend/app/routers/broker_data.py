@@ -207,6 +207,31 @@ async def paper_learning_review():
     return await asyncio.to_thread(review.report)
 
 
+@router.get("/admin/paper/learning-cycle",dependencies=[Depends(verify_admin)])
+async def paper_learning_cycle_status():
+    from app.services import gold_paper_adaptive_cycle as cycle
+    return await asyncio.to_thread(cycle.report)
+
+
+@router.post("/paper-learning/refresh",dependencies=[Depends(verify_refresh_token)])
+async def paper_learning_cycle_refresh():
+    from app.services import gold_paper_adaptive_cycle as cycle
+    return await cycle.refresh()
+
+
+@router.post("/admin/paper/learning-cycle/refresh",dependencies=[Depends(verify_admin)])
+async def admin_paper_learning_cycle_refresh():
+    from app.services import gold_paper_adaptive_cycle as cycle
+    return await cycle.refresh()
+
+
+@router.get("/admin/gold-signal-readiness",dependencies=[Depends(verify_admin)])
+async def gold_signal_readiness():
+    """Research-only full trade-plan envelope, never a broker order."""
+    from app.services import gold_signal_readiness as readiness
+    return await readiness.report()
+
+
 @router.get("/admin/nasdaq-learning",dependencies=[Depends(verify_admin)])
 async def nasdaq_learning_status():
     from app.services import nasdaq_broker_learning as nasdaq
