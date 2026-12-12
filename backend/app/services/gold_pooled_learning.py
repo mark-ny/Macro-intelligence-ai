@@ -18,6 +18,9 @@ from app.services.ict_workspace_service import clean_bars
 from app.services.market_data_service import get_stored_bars
 
 VERSION="gold-risk-double-q-pooled-v2"
+# Separate research-only daily evidence for the frozen challenger. This
+# intentionally does not affect shadow_model_reviews or production signals.
+PROGRESS_VERSION="gold-risk-double-q-pooled-v2-progress"
 WARM=60
 MIN=650
 MAX=1600
@@ -146,22 +149,31 @@ def cohort(bars):
               "trained_through":bars[-1]["datetime"],"training_hash":digest(bars),"seeds":list(SEEDS),"state_definition":"pooled 5/60-day trend and 20-day volatility, exposure"}
     return artifact,historical
 
-def forward(artifact,bars,frozen_at):
+def forward(artifact,bars,frozen_at,minimum_bars=FORWARD):
+    """Evaluate a frozen spot-only policy. Short samples are NOT qualification."""
+    if minimum_bars not in (2,FORWARD):raise ValueError("Invalid forward evaluation minimum")
     after=[b for b in bars if b["datetime"]>artifact["trained_through"]]
     future=[b for b in after if b["datetime"]>frozen_at[:10]]
-    if len(future)<FORWARD:return None
+    if len(future)<minimum_bars:return None
     future=future[:FORWARD]
     data=artifact["context"]+[b for b in after if b["datetime"]<=frozen_at[:10]]+future
     for a,b in zip(data,data[1:]):
         if not 0<(datetime.fromisoformat(b["datetime"])-datetime.fromisoformat(a["datetime"])).days<=7:
-            return {"status":"coverage_unknown","steps":0,"automatic_promotion":False}
+            return {"status":"interim_coverage_unknown" if len(future)<FORWARD else "coverage_unknown",
+                    "steps":0,"new_bars":len(future),"required_bars":FORWARD,
+                    "automatic_promotion":False}
     q=np.asarray(artifact["q"]);v=np.asarray(artifact["vis"]);old=np.asarray(artifact["incumbent"])
     if q.shape!=SHAPE or v.shape!=SHAPE or old.shape!=incumbent.SHAPE or not all(np.isfinite(x).all() for x in (q,v,old)) or (v<0).any():
         raise ValueError("Invalid frozen weights")
     p,s=features(data);old_s=incumbent.observations(p);start=len(data)-len(future)
     result=compare(p,s,q,v,old,old_s,start,len(data));stress=compare(p,s,q,v,old,old_s,start,len(data),COST*2)
-    result.update({"status":"review_required" if qualifies(result,stress) else "no_demonstrated_edge",
-                   "cost_stress":stress,"start":future[0]["datetime"],"end":future[-1]["datetime"],"evaluation_hash":digest(future)})
+    result.update({"status":("interim_not_qualification" if len(future)<FORWARD else
+                               "review_required" if qualifies(result,stress) else "no_demonstrated_edge"),
+                   "cost_stress":stress,"start":future[0]["datetime"],"end":future[-1]["datetime"],
+                   "new_bars":len(future),"required_bars":FORWARD,"evaluation_hash":digest(future),
+                   "research_selection":"pooled_v2_frozen_shadow_challenger",
+                   "automatic_promotion":False,
+                   "note":"Interim spot research is not independently qualified or evidence of live profitability."})
     return result
 
 async def refresh():
@@ -173,9 +185,26 @@ async def refresh():
         rows=db.table("price_learning_cohorts").select("*").eq("asset",asset).eq("version",VERSION).order("observation_date",desc=True).limit(1).execute().data
         latest=rows[0] if rows else None
         if latest and latest["forward"] is None:
-            report=await asyncio.to_thread(forward,latest["artifact"],bars,latest["frozen_at"])
-            if report is None:return {"state":"collecting_forward","asset_errors":{}}
-            db.table("price_learning_cohorts").update({"forward":report,"evaluated_at":now.isoformat()}).eq("id",latest["id"]).is_("evaluated_at","null").execute()
+            report=await asyncio.to_thread(forward,latest["artifact"],bars,latest["frozen_at"],2)
+            if report is None:
+                return {"state":"collecting_forward","new_bars":0,"required_bars":FORWARD,"asset_errors":{}}
+            if report["new_bars"]<FORWARD:
+                # Frozen one-day snapshot. Never rewrite the frozen cohort's
+                # final forward field with incomplete/overlapping evidence.
+                progress={"asset":asset,"version":PROGRESS_VERSION,
+                          "observation_date":bars[-1]["datetime"][:10],
+                          "frozen_at":now.isoformat(),
+                          "artifact":{"source_id":latest["id"],"research_only":True},
+                          "historical":report}
+                db.table("price_learning_cohorts").upsert(
+                    progress,on_conflict="asset,version,observation_date",
+                    ignore_duplicates=True).execute()
+                clear_cache()
+                return {"state":"collecting_forward","new_bars":report["new_bars"],
+                        "required_bars":FORWARD,"asset_errors":{}}
+            db.table("price_learning_cohorts").update(
+                {"forward":report,"evaluated_at":now.isoformat()}
+            ).eq("id",latest["id"]).is_("evaluated_at","null").execute()
         if latest and sum(b["datetime"]>latest["observation_date"] for b in bars)<RETRAIN:
             clear_cache();return {"state":"awaiting_new_observations","asset_errors":{}}
         artifact,historical=await asyncio.to_thread(cohort,bars)
