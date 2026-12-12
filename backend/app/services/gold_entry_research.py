@@ -22,10 +22,16 @@ VARIANTS=("open","retrace")
 THRESHOLDS=(0.,.025,.05)
 LOCK=asyncio.Lock()
 
+def observed_spread(b):
+    """A valid recorded native bar spread, not a modeled cost fallback."""
+    spread=b.get("spread")
+    return (spread is not None and isfinite(spread) and spread>=0
+            and isfinite(b["close"]) and b["close"]>0)
+
 def spread_audit(frames):
     out={}
     for f,bars in frames.items():
-        valid=[100*b["spread"]/b["close"] for b in bars if b.get("spread") is not None and isfinite(b["spread"]) and b["spread"]>=0]
+        valid=[100*b["spread"]/b["close"] for b in bars if observed_spread(b)]
         out[f]={"bars":len(bars),"observed":len(valid),"missing":len(bars)-len(valid),
                 "median_spread_pct":float(np.median(valid)) if valid else None}
     return out
@@ -62,7 +68,7 @@ def simulate(bars,i,p,end,variant,cost_factor=1.):
             # and at least 1.25 reward-to-risk including conservative costs.
             if risk<=0 or (upside-2*base_cost)/(risk+2*base_cost)<1.25:
                 return {"net":None,"r":None,"reason":"net_rr_rejected","last":j,"spread_known":0,"spread_total":0}
-            spread_known=int(b.get("spread") is not None);spread_total=1
+            spread_known=int(observed_spread(b));spread_total=1
         hit_stop=b["low"]<=stop if side==1 else b["high"]>=stop
         hit_target=b["high"]>=target if side==1 else b["low"]<=target
         if hit_stop:
@@ -76,7 +82,7 @@ def simulate(bars,i,p,end,variant,cost_factor=1.):
         net=side*(price/entry-1)*100-entry_cost-exit_cost
         risk=side*(entry-stop)*100/entry+2*entry_cost
         return {"net":float(net),"r":float(net/risk),"reason":reason,"last":j,
-                "spread_known":spread_known+int(b.get("spread") is not None),"spread_total":spread_total+1}
+                "spread_known":spread_known+int(observed_spread(b)),"spread_total":spread_total+1}
     return {"net":None,"r":None,"reason":"unfilled","last":i+HORIZON,"spread_known":0,"spread_total":0}
 
 def keys(p,variant):
@@ -128,12 +134,27 @@ def pick(ps,tables,threshold,explore=False):
     _,p,v=max(candidates,key=lambda x:(x[0],x[1]["rr"],x[2]))
     return p,v
 
+def explain_abstention(ps,tables,threshold):
+    """Causal decision-time diagnostics; never use future returns to pick."""
+    options=[(p,v) for p in ps for v in VARIANTS]
+    if not options:return None
+    if all(tables.get(keys(p,v)[0],{}).get("n",0)<8 for p,v in options):
+        return "insufficient_model_examples"
+    scores=[score(p,v,tables) for p,v in options]
+    supported=[s for s in scores if s is not None]
+    if not supported:return "insufficient_context_examples"
+    return "no_positive_contextual_edge" if max(supported)<=0 else "below_reward_threshold"
+
 def evaluate(bars,items,tables,start,end,threshold,explore=False,cost_factor=1.):
-    returns=[];r_values=[];reasons=Counter();sessions={};i=start;unknown=spread_known=spread_total=abstain=attempts=0
+    returns=[];r_values=[];reasons=Counter();sessions={};abstention_reasons=Counter()
+    i=start;unknown=spread_known=spread_total=abstain=attempts=0
     while i+HORIZON<end:
         ps=items.get(i,[]);chosen=pick(ps,tables,threshold,explore)
         if not chosen:
-            abstain+=int(bool(ps));i+=1;continue
+            if ps:
+                abstain+=1
+                abstention_reasons[explain_abstention(ps,tables,threshold)]+=1
+            i+=1;continue
         p,v=chosen;attempts+=1;r=simulate(bars,i,p,end,v,cost_factor)
         if not r:i+=1;continue
         reasons[r["reason"]]+=1;unknown+=int(r["reason"]=="coverage_unknown")
@@ -149,7 +170,8 @@ def evaluate(bars,items,tables,start,end,threshold,explore=False,cost_factor=1.)
             "mean_net_pct":mean(returns) if returns else None,"mean_r":mean(r_values) if r_values else None,
             "net_pct":sum(returns),"drawdown_pct":float(100*np.max(1-equity/np.maximum.accumulate(equity))),
             "profit_factor":gains/loss if loss else None,"win_rate":sum(x>0 for x in returns)/len(returns) if returns else None,
-            "reasons":dict(reasons),"sessions":sessions,"spread_observed_fills":spread_known,"spread_total_fills":spread_total}
+            "reasons":dict(reasons),"sessions":sessions,"abstention_reasons":dict(abstention_reasons),
+            "spread_observed_fills":spread_known,"spread_total_fills":spread_total}
 
 def choose_threshold(bars,items,end):
     # Two later, non-overlapping development folds. Each training prefix
@@ -171,10 +193,22 @@ def choose_threshold(bars,items,end):
 def compare(bars,items,tables,start,end,threshold,stable):
     c=evaluate(bars,items,tables,start,end,threshold);b=evaluate(bars,items,{},start,end,threshold,True)
     s=evaluate(bars,items,tables,start,end,threshold,False,2.)
-    gate=(stable and c["trades"]>=30 and not c["unknown"] and c["net_pct"]>max(0,b["net_pct"])
-          and c["drawdown_pct"]<=10 and (c["profit_factor"] or 0)>1.5 and s["net_pct"]>0)
+    # Bar-level fallback costs are modeled, not proof of executable fills.
+    # Even a positive research challenger must not qualify without measured
+    # spreads for both entry and exit on every candidate fill.
+    observed=c["spread_observed_fills"];total=c["spread_total_fills"]
+    measured_costs=total>0 and observed==total
+    gate=(stable and measured_costs and c["trades"]>=30 and not c["unknown"]
+          and c["net_pct"]>max(0,b["net_pct"]) and c["drawdown_pct"]<=10
+          and (c["profit_factor"] or 0)>1.5 and s["net_pct"]>0)
     return {"candidate":c,"incumbent":b,"incumbent_label":"unfiltered_open_research_comparator",
-            "cost_stress":s,"status":"review_required" if gate else "no_demonstrated_edge","automatic_promotion":False}
+            "cost_stress":s,"execution_evidence":{
+                "status":"observed_bar_spreads" if measured_costs else "fallback_costs_not_qualifying",
+                "observed_fills":observed,"total_fills":total,
+                "fallback_fills":total-observed,
+                "note":"Bar-level spreads are observations, not proof of executable bid/ask quotes."
+            },
+            "status":"review_required" if gate else "no_demonstrated_edge","automatic_promotion":False}
 
 def fit(frames,snapshots):
     bars=frames["M15"];items,_,coverage=specialists.events(frames,snapshots);split=int(len(bars)*.7)

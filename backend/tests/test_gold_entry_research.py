@@ -40,3 +40,40 @@ def test_stress_preserves_entry_sample():
     a=g.simulate(b,0,p,len(b),"open",1)
     s=g.simulate(b,0,p,len(b),"open",2)
     assert a["reason"]==s["reason"]=="target" and s["net"]<a["net"]
+
+def test_explain_abstention_without_hindsight():
+    p=setup()
+    k=g.keys(p,"open")
+    assert g.explain_abstention([p],{},0)=="insufficient_model_examples"
+    root={k[0]:{"n":20,"r":3}}
+    assert g.explain_abstention([p],root,0)=="insufficient_context_examples"
+    weak={**root,k[1]:{"n":10,"r":-20}}
+    assert g.explain_abstention([p],weak,0)=="no_positive_contextual_edge"
+    marginal={**root,k[1]:{"n":10,"r":1}}
+    assert g.explain_abstention([p],marginal,.5)=="below_reward_threshold"
+    b=bars()
+    result=g.evaluate(b,{i:[p] for i in (1,2,3)}, {},1,30,0)
+    assert result["abstained_setup_bars"]==3
+    assert result["abstention_reasons"]=={"insufficient_model_examples":3}
+
+def test_research_qualification_requires_measured_native_spreads(monkeypatch):
+    observed={"count":0}
+    def simulated(_bars,_items,_tables,_start,_end,_threshold,explore=False,cost_factor=1.):
+        return {"trades":40,"unknown":0,"net_pct":-3 if explore else 7,
+                "drawdown_pct":2,"profit_factor":2,"spread_observed_fills":observed["count"],
+                "spread_total_fills":80}
+    monkeypatch.setattr(g,"evaluate",simulated)
+    missing=g.compare([],{}, {},0,0,0,True)
+    assert missing["status"]=="no_demonstrated_edge"
+    assert missing["execution_evidence"]["fallback_fills"]==80
+    assert missing["automatic_promotion"] is False
+    observed["count"]=80
+    measured=g.compare([],{}, {},0,0,0,True)
+    assert measured["status"]=="review_required"
+    assert measured["automatic_promotion"] is False
+
+def test_spread_evidence_rejects_invalid_values():
+    assert not g.observed_spread({"spread":None,"close":100.})
+    assert not g.observed_spread({"spread":float("nan"),"close":100.})
+    assert not g.observed_spread({"spread":-1.,"close":100.})
+    assert g.observed_spread({"spread":.2,"close":100.})
