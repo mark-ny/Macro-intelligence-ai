@@ -46,8 +46,13 @@ def select(candidates, learned):
         return None
     def rank(p):
         k = feedback.context_key(p.get("model"), p.get("side"), p.get("entry_regime"))
-        n = learned.get("buckets", {}).get(k, {}).get("n", 0)
-        return (n, -p["net_rr"], p["model"])
+        bucket = learned.get("buckets", {}).get(k, {})
+        n = bucket.get("n", 0)
+        # Explore under-observed contexts first; after warmup, prefer observed net R.
+        # This preference is confined to the practice account.
+        if n < feedback.MIN_BUCKET:
+            return (0, n, -p["net_rr"], p["model"])
+        return (1, -bucket.get("net_r", 0.0) / n, -p["net_rr"], p["model"])
     return min(candidates, key=rank)
 
 
