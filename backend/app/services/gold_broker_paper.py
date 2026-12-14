@@ -172,7 +172,12 @@ def report():
     row=load_state(False)
     if not row:return {"paused":True,"state":initial(),"journal":[],"revision":0}
     journal=table("broker_paper_journal").order("event_at",desc=True).limit(40).execute().data
-    return {"paused":row["paused"],"state":row["state"],"revision":row["revision"],
+    from app.services import gold_practice_lane as practice
+    try:
+        practice_report=practice.report()
+    except Exception as exc:
+        practice_report={"state":"unavailable","error":type(exc).__name__,"real_orders":False,"alert_eligible":False}
+    return {"paused":row["paused"],"state":row["state"],"revision":row["revision"],"practice":practice_report,
         "journal":[{k:v for k,v in r.items() if k not in ("dataset","symbol")} for r in journal],
         "validation":validation.evidence(row["state"].get("validation"),feed.now()),"last_retired_validation":row["state"].get("last_retired_validation"),
         "mode":"virtual USD account; units are hypothetical price units, not MT5 lots; no broker orders; sampled quotes may miss intraperiod touches; coverage gap pauses lab without invented P&L"}
