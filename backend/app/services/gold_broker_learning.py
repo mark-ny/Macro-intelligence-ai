@@ -234,6 +234,34 @@ def evolve_rules(bars,events,development_end):
     ranked.sort(key=lambda x:(x["eligible"],x["worst_fold_pct"],x["net_sum_pct"]),reverse=True)
     return {"state":"candidate_frozen_for_review" if ranked[0]["eligible"] else "no_stable_candidate","selected":ranked[0]["rule"] if ranked[0]["eligible"] else None,"leaders":ranked[:3],"folds":3,"automatic_promotion":False}
 
+def exploratory_evolution(bars, data, split):
+    """Separate offline discovery across regimes; never changes policy eligibility."""
+    _, _, states, gates = data
+    events = {}
+    counts = {model: 0 for model in MODELS}
+    aligned = {model: 0 for model in MODELS}
+    for i in range(23, min(split, len(bars))):
+        if states[i] is None:
+            continue
+        proposals = patterns(bars[max(0, i-95):i+1])
+        if proposals:
+            events[i] = proposals
+        for p in proposals:
+            counts[p["model"]] += 1
+            if p["side"] == gates[i]:
+                aligned[p["model"]] += 1
+    discovery = evolve_rules(bars, events, split)
+    # A development winner is diagnostic only, never used for entry or promotion.
+    selected = discovery.get("selected")
+    holdout = None
+    if selected:
+        future = {i: patterns(bars[max(0, i-95):i+1])
+                  for i in range(split, len(bars)) if states[i] is not None}
+        holdout = simulate(bars, future, selected, split, len(bars))
+    return {**discovery, "mode": "all_regime_offline_discovery",
+            "development_patterns": counts, "aligned_patterns": aligned,
+            "holdout": holdout, "automatic_promotion": False, "real_orders": False}
+
 def fit(frames,feature_fn=None):
     bars=frames["M15"];d=(feature_fn or features)(frames);split=int(len(bars)*.7)
     events=event_map(bars,d[3])
@@ -243,6 +271,7 @@ def fit(frames,feature_fn=None):
     evolution=evolve_rules(bars,events,split)
     q=qfit(d,bars,split);metrics=evaluate(d,bars,q,split,len(bars))
     metrics["strategy_evolution"]={**evolution,"holdout":simulate(bars,events,evolution["selected"],split,len(bars)) if evolution["selected"] else None}
+    metrics["exploratory_evolution"]=exploratory_evolution(bars,d,split)
     replay_q,replay_meta=replay_fit(d,bars,split)
     metrics["experience_replay"]=challenger_comparison(d,bars,replay_q,metrics,split,len(bars),replay_meta)
     metrics.update({"training_bars":split,"holdout_bars":len(bars)-split,"valid_feature_bars":sum(x is not None for x in d[2]),
