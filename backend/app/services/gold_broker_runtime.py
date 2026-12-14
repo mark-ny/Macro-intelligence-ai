@@ -7,15 +7,17 @@ from app.services.telegram_alert_service import configuration,valid_config,deliv
 from app.services.signal_lifecycle_service import destination_hash
 TASKS=[];RADAR={"state":"disabled","qualified":[],"candidates":[]};DIAGNOSTIC=None
 def enabled():return feed.configured() and bool(learning.symbol()) and get_settings().tickerall_live_research_enabled
-async def refresh_prices():
+async def refresh_prices(full=True):
     """Bounded REST collection, independent of optional WebSocket.
     Account verification prevents candle requests on cold sessions."""
     t=feed.now();symbol=learning.symbol()
     async with feed.LOCK:
         await feed.verify_symbol(symbol)
-        windows={"M15":6,"M5":3}
-        if t.minute<15:windows["H1"]=24
-        if t.hour%4==0 and t.minute<15:windows["H4"]=72
+        windows={"M5":3}
+        if full:
+            windows["M15"]=6
+            if t.minute<15:windows["H1"]=24
+            if t.hour%4==0 and t.minute<15:windows["H4"]=72
         for frame,hours in windows.items():
             end=feed.now()
             rows,report=await feed.request_window(symbol,frame,end-timedelta(hours=hours),end)
@@ -58,13 +60,15 @@ async def notify(candidate=None,event=None):
     if result not in ("sent","duplicate","previous_attempt"):raise feed.FeedError("BrokerTelegramDeliveryFailed")
 async def market_loop():
     global RADAR,DIAGNOSTIC
-    last_slot=None;verified_slot=None
+    last_slot=None;verified_slot=None;full_slot=None
     while True:
         try:
-            now=feed.now();slot=int(now.timestamp())//900
+            now=feed.now();slot=int(now.timestamp())//300
+            quarter=slot//3
             if slot!=last_slot:
                 last_slot=slot
-                await refresh_prices()
+                await refresh_prices(full=full_slot!=quarter)
+                full_slot=quarter
                 verified_slot=slot
             if verified_slot!=slot:
                 # Do not revive a setup from previously stored data after a
@@ -94,6 +98,18 @@ async def paper_loop():
             event=await asyncio.to_thread(paper.tick,quote,candidate)
             if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id") and event[2].get("accuracy_gate"):await notify(candidate={**candidate,"accuracy_gate":True,"entry":event[2]["entry"]})
             if event:await notify(event=event)
+            # Separate practice account; no research events reach notify().
+            from app.services import gold_practice_lane as practice
+            from app.services import broker_session_calendar as calendar
+            now=feed.now();practice_candidates=[]
+            if calendar.status(learning.symbol(),now)["state"] not in ("reviewed_closed","review_required"):
+                for raw in RADAR.get("practice_candidates",[]):
+                    if now>=feed.parse(raw["expires_at"]):continue
+                    checked=radar.qualify(raw,quote,now)
+                    if checked:
+                        checked["expires_at"]=min(checked["expires_at"],raw["expires_at"])
+                        practice_candidates.append(checked)
+            await asyncio.to_thread(practice.tick,quote,practice_candidates)
         except asyncio.CancelledError:raise
         except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
         await asyncio.sleep(10)

@@ -96,6 +96,7 @@ def scan():
     state=(paper.load_state(False) or {}).get("state",{})
     raw=result["qualified"]
     result["technical_qualified_count"]=len(raw)
+    result["practice_candidates"]=[{**p,"entry_regime":result.get("market_regime")} for p in raw]
     if raw:
         selected,evidence=validation.qualify_model(raw,learning.features(frames),state,validation.selected_policy(state))
         result["qualified"]=selected
