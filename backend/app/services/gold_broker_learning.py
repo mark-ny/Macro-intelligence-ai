@@ -394,7 +394,8 @@ def report():
     for frame in ("M15","H1","H4"):
         counts[frame]=scoped("broker_candles").select("bar_start",count="exact").eq("dataset",feed.dataset()).eq("symbol",symbol()).eq("timeframe",frame).limit(1).execute().count or 0
     rows=cohorts("id,observation_date,frozen_at,historical,forward").limit(5).execute().data
-    return {"state":"ready" if rows else "collecting_history","symbol":symbol(),"counts":counts,"required_m15":MIN,"rules_tested":len(GRID),"forward_required":FUTURE,"history":rows,"automatic_promotion":False,
+    from app.services import gold_incremental_research as incremental
+    return {"incremental_research":incremental.report(),"state":"ready" if rows else "collecting_history","symbol":symbol(),"counts":counts,"required_m15":MIN,"rules_tested":len(GRID),"forward_required":FUTURE,"history":rows,"automatic_promotion":False,
       "methodology":"Native M15/H1/H4 completed bars. 24 fixed rule variants. Full bar spread plus allowance per turnover when known, 5bps floor/fallback. Frozen prospective test; no real fills or production promotion."}
 
 async def refresh():
