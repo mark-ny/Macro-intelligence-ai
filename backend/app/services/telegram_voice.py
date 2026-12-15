@@ -1,5 +1,5 @@
 """Opt-in voice, fixed hosts and zero-priced model IDs; no local audio persistence."""
-import asyncio,base64,re
+import asyncio,base64,re,logging
 import httpx
 from app.config import get_settings
 from app.services import chat_service,telegram_research_state as store
@@ -10,6 +10,24 @@ STT="fish-audio/transcribe-2-pro:free"
 TTS="fish-audio/s2.1-pro-free:free"
 MAX_AUDIO=1000000
 API="https://openrouter.ai/api/v1"
+logger=logging.getLogger(__name__)
+
+class VoiceProviderError(RuntimeError):
+    def __init__(self,status):
+        self.status=status
+        super().__init__("Voice provider request failed")
+
+def failure_message(exc):
+    if isinstance(exc,chat_service.ChatRateLimited):return "Voice request quota reached. Try again later or type your question."
+    if isinstance(exc,chat_service.ChatNotConfigured):return "Voice provider API key is not configured on the server."
+    if isinstance(exc,VoiceProviderError):
+        if exc.status in (401,403):return "Voice provider denied access. Check the server API key and provider permissions."
+        if exc.status in (400,422):return "Voice provider rejected the recording format. Try a new short voice note."
+        if exc.status==402:return "Voice provider account quota or credit restriction. Text may still be available."
+        return "Free transcription provider temporarily unavailable. Try again later or type your question."
+    if isinstance(exc,ValueError):return "Voice recording could not be read or transcribed. Send a new Ogg/Opus note up to 45 seconds and 1 MB."
+    if isinstance(exc,httpx.TimeoutException):return "Voice transcription timed out. Try a shorter note or type your question."
+    return "Voice transcription temporarily unavailable. Try again or type your question."
 
 async def bounded(client,url,maximum,**kwargs):
     async with client.stream("GET",url,**kwargs) as res:
@@ -21,7 +39,7 @@ async def bounded(client,url,maximum,**kwargs):
         return bytes(out)
 
 def valid_voice(v):
-    return isinstance(v,dict) and type(v.get("duration")) is int and 1<=v["duration"]<=45 and type(v.get("file_size")) is int and 1<=v["file_size"]<=MAX_AUDIO and isinstance(v.get("file_id"),str) and 1<=len(v["file_id"])<=512 and v.get("mime_type") in ("audio/ogg","audio/opus")
+    return isinstance(v,dict) and type(v.get("duration")) is int and 1<=v["duration"]<=45 and (v.get("file_size") is None or (type(v.get("file_size")) is int and 1<=v["file_size"]<=MAX_AUDIO)) and isinstance(v.get("file_id"),str) and 1<=len(v["file_id"])<=512 and v.get("mime_type") in (None,"audio/ogg","audio/opus")
 
 async def transcribe(token,v):
     if not valid_voice(v):raise ValueError("Send an Ogg/Opus voice note up to 45 seconds and 1 MB.")
@@ -50,7 +68,7 @@ async def transcribe_audio(audio,mime):
     async with httpx.AsyncClient(timeout=httpx.Timeout(35,connect=5),follow_redirects=False) as client:
         res=await client.post(API+"/audio/transcriptions",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":STT,"input_audio":{"data":base64.b64encode(audio).decode("ascii"),"format":fmt},"response_format":"json"})
         if res.status_code==429:raise chat_service.ChatRateLimited()
-        if res.status_code!=200:raise RuntimeError("Free transcription provider unavailable")
+        if res.status_code!=200:raise VoiceProviderError(res.status_code)
         text=res.json().get("text")
         if not isinstance(text,str) or not 1<=len(text.strip())<=2000:raise ValueError("No usable transcript")
         return text.strip()
@@ -85,11 +103,14 @@ async def accept(uid,token,chat,voice,background):
     async def run():
         try:
             _,state=await asyncio.to_thread(store.load,scope)
-            if not get_settings().telegram_voice_enabled or not state.get("voice"):
-                raise ValueError("Voice is disabled. /voice on consents to sending voice recordings to the free OpenRouter transcription provider; server activation is also required.")
+            if not state.get("voice") or not get_settings().telegram_voice_enabled:
+                body="Use /voice on to consent to voice transcription." if not state.get("voice") else "Voice consent saved, but the server voice feature is disabled. Enable TELEGRAM_VOICE_ENABLED on Render."
+                status,error,mid=await telegram_send(token,chat,body)
+                await asyncio.to_thread(assistant.finish,key,status,error,mid);return
             text=await transcribe(token,voice)
         except Exception as exc:
-            body="Voice transcription unavailable. Enable /voice on and server activation, then send an Ogg/Opus note up to 45 seconds and 1 MB, or ask in text."
+            logger.warning("Telegram voice failure: type=%s provider_status=%s",type(exc).__name__,exc.status if isinstance(exc,VoiceProviderError) else None)
+            body=failure_message(exc)
             status,error,mid=await telegram_send(token,chat,body)
             await asyncio.to_thread(assistant.finish,key,status,error,mid);return
         # Transcripts are questions only, never interpreted as mutation commands.
