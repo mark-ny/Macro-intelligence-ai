@@ -25,7 +25,7 @@ def context_key(model,side,market_regime):
     if model not in MODELS or side not in (-1,1) or market_regime not in REGIMES[:2]:return None
     return f"{model}|{side}|{market_regime}"
 
-def fit(rows,cutoff):
+def fit(rows,cutoff,context_fn=context_key):
     from app.services.continuous_learning_service import digest
     buckets={};examples=[];seen=set()
     for row in rows[:MAX_ROWS]:
@@ -34,7 +34,7 @@ def fit(rows,cutoff):
         try:
             if feed.parse(row["event_at"])>cutoff or feed.parse(p["closed_at"])>cutoff or feed.parse(p["opened_at"])>=feed.parse(p["closed_at"]):continue
         except (KeyError,TypeError,ValueError,feed.FeedError):continue
-        k=context_key(p.get("model"),p.get("side"),p.get("entry_regime"))
+        k=context_fn(p.get("model"),p.get("side"),p.get("entry_regime"))
         if not k:continue
         pnl=p.get("pnl");risk=p.get("risk_usd")
         known=kind=="closed" and isinstance(pnl,(int,float)) and isfinite(pnl) and isinstance(risk,(int,float)) and isfinite(risk) and risk>0
