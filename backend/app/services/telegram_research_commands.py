@@ -12,13 +12,36 @@ def compact(value):return json.dumps(value,default=str,ensure_ascii=False,indent
 def usage():return ("RESEARCH COMMAND CENTER\n/gold · /nasdaq — multi-timeframe research\n/chart gold — completed candle snapshot\n/liquidity gold — recent range boundaries\n/setups — evidence and objections\n/learning — validation and training\n/sessions — reviewed broker schedules\n/calendar — dated economic events\n/risk EQUITY PERCENT ENTRY STOP MULTIPLIER\n/alerts · /alert gold above 3000 · /unalert ID\n/journal NOTE · /journal · /forgetjournal\n/review — simulated ledger\n/manage ENTRY STOP TARGET OBSERVED FRACTION\n/agents gold — evidence desk\n/eventreminders on|off · /marketwatch on|off\n/watch gold|nasdaq|both\n/quiet START END (UTC) or /quiet off\n/briefings on|off\n/memory on|off · /clear\n/settings — preferences\n/ask QUESTION — AI analysis")
 async def run(cmd,uid,token,chat):
     name,_,arg=cmd.partition(" ");arg=arg.strip();scope=destination_hash(token,chat);now=datetime.now(timezone.utc)
-    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history\n/voice on|groq|off · /backtest gold|nasdaq\n/mentor · /quiz A|B · /mistake TAG NOTE · /mentor progress\n/autonomy on|off · /diagnostics on|off"
+    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history\n/voice on|groq|off|status · /backtest gold|nasdaq\n/mentor · /quiz A|B · /mistake TAG NOTE · /mentor progress\n/autonomy on|off · /diagnostics on|off"
     if name=="/voice":
-        if arg not in ("on","groq","off"):return "Use /voice on to consent to OpenRouter transcription, /voice groq to consent to sending recordings to Groq for transcription (transcripts and spoken replies may still use OpenRouter), or /voice off."
+        from app.services import telegram_voice as voice,groq_voice_quota as quota
+        if arg=="status":
+            _,state=await asyncio.to_thread(store.load,scope)
+            provider=state.get("voice_provider","openrouter")
+            limits=await asyncio.to_thread(quota.report)
+            stt=limits["stt"];tts=limits["tts"]
+            return ("VOICE STATUS\nConsent: "+("on" if state.get("voice") else "off")+
+                "\nServer: "+("enabled" if get_settings().telegram_voice_enabled else "disabled")+
+                "\nTranscription: "+provider+"\nSpeech: "+state.get("speech_provider","openrouter")+
+                "\nGroq key: "+("configured" if get_settings().groq_api_key.strip() else "missing")+
+                "\nRecording: "+("180 seconds / 5 MB" if provider=="groq" else "45 seconds / 1 MB")+
+                f"\nGroq STT local remaining: {stt['remaining_day']} requests/24h, {stt['remaining_minute']}/minute, {stt['remaining_units_hour']} audio seconds/hour, {stt['remaining_units_day']}/24h"+
+                f"\nGroq speech local remaining: {tts['remaining_day']} requests/24h, {tts['remaining_units_day']} characters/24h"+
+                "\nLocal rolling budgets only; provider/account limits can be lower. AI answers still use OpenRouter.")
+        if arg in ("speech groq","speech off","speech openrouter"):
+            provider=arg.split()[1]
+            await asyncio.to_thread(store.change,scope,lambda s:s.update(speech_provider=provider))
+            return "Spoken replies: "+provider+". "+("Groq receives a short excerpt of the AI answer; audio is delivered as WAV. Free-plan quota applies." if provider=="groq" else "")
+        if arg.startswith("speaker "):
+            speaker=arg.split(" ",1)[1]
+            if speaker not in voice.GROQ_VOICES:return "Choose: "+", ".join(voice.GROQ_VOICES)
+            await asyncio.to_thread(store.change,scope,lambda s:s.update(groq_voice=speaker))
+            return "Groq speaker saved: "+speaker
+        if arg not in ("on","groq","off"):return "Use /voice groq for Groq transcription (recordings sent to Groq), /voice on for OpenRouter, /voice speech groq to consent to Groq speech from answer excerpts, /voice speech off to disable spoken replies, /voice speaker troy to change Groq speaker, /voice status for limits, or /voice off."
         provider="groq" if arg=="groq" else "openrouter"
         await asyncio.to_thread(store.change,scope,lambda s:s.update(voice=arg!="off",voice_provider=provider))
         if arg=="off":return "Voice disabled."
-        if arg=="groq":return "Groq transcription consent saved. Requires GROQ_API_KEY on the server. AI answers and spoken replies still use OpenRouter."
+        if arg=="groq":return "Groq transcription consent saved. Requires GROQ_API_KEY on the server. Up to 180 seconds / 5 MB. AI answers use OpenRouter. Use /voice speech groq to opt into Groq spoken excerpts."
         return "Voice preference saved. OpenRouter transcription selected; spoken replies require a configured voice ID."
     if name=="/link":
         from app.services import assistant_link
