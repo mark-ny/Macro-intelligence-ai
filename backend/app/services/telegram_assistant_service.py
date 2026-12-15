@@ -35,12 +35,12 @@ async def answer(key,token,chat,question,spoken=False):
     else:
         async with LOCK:
             t=time.monotonic();scope=destination_hash(token,chat)
-            if SCOPE!=scope or t-LAST>1800:
+            if SCOPE!=scope or t-LAST>7200:
                 HISTORY.clear();HITS.clear();SCOPE=scope
                 try:
                     from app.services import telegram_research_state as store
                     _,saved=await asyncio.to_thread(store.load,scope)
-                    if saved["memory"]:HISTORY.extend(saved["history"][-12:])
+                    if saved["memory"]:HISTORY.extend(saved["history"][-24:])
                 except Exception:pass
             # Refresh linked history on each turn; use revision guard for writes.
             linked_revision=None;linked_user=None
@@ -64,16 +64,16 @@ async def answer(key,token,chat,question,spoken=False):
                 except Exception:body=briefing("In-memory conversation cleared; persisted memory could not be verified as cleared.")
             else:
                 while HITS and t-HITS[0]>=3600:HITS.popleft()
-                if len(HITS)>=10 or HITS and t-HITS[-1]<15:
+                if len(HITS)>=20 or HITS and t-HITS[-1]<5:
                     body=briefing("Request limit reached. The shared AI service has a limited free quota; please try again later.")
                 else:
                     HITS.append(t)
                     message={"role":"user","content":question}
                     try:
-                        reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-10:],message],private=True),timeout=55)
+                        reply=await asyncio.wait_for(chat_service.get_chat_response([*HISTORY[-(10 if linked_user else 22):],message],private=True),timeout=55)
                         body=briefing(reply)
                         spoken_reply=reply
-                        HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-12]
+                        HISTORY.extend([message,{"role":"assistant","content":reply[:4000]}]);del HISTORY[:-(12 if linked_user else 24)]
                         try:
                             from app.services import telegram_research_state as store
                             if linked_user:
