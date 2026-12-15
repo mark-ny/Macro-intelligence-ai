@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from app.services import telegram_voice as voice
+from app.services import telegram_voice as voice,groq_voice_quota as quota
 from app.services import telegram_research_commands as commands
 
 def test_groq_transcription_uses_fixed_endpoint(monkeypatch):
@@ -13,9 +13,12 @@ def test_groq_transcription_uses_fixed_endpoint(monkeypatch):
             seen.update(url=url,**kwargs)
             return SimpleNamespace(status_code=200,json=lambda:{"text":" Gold update "})
     monkeypatch.setattr(voice,"get_settings",lambda:SimpleNamespace(groq_api_key="fixture"))
-    monkeypatch.setattr(voice.chat_service,"_reserve_request",lambda s:None)
+    reservations=[]
+    monkeypatch.setattr(quota,"reserve",lambda k,n:reservations.append((k,n)))
+    monkeypatch.setattr(voice.chat_service,"_reserve_request",lambda s:(_ for _ in ()).throw(AssertionError("OpenRouter quota consumed")))
     monkeypatch.setattr(voice.httpx,"AsyncClient",Client)
-    assert asyncio.run(voice.transcribe_groq(b"OggSfixture","ogg"))=="Gold update"
+    assert asyncio.run(voice.transcribe_groq(b"OggSfixture","ogg",duration=15))=="Gold update"
+    assert reservations==[("stt",15)]
     assert seen["url"]=="https://api.groq.com/openai/v1/audio/transcriptions"
     assert seen["data"]["model"]=="whisper-large-v3-turbo"
     assert seen["files"]["file"][2]=="audio/ogg"
