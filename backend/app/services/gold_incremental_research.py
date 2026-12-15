@@ -23,7 +23,8 @@ def freeze(frames, prior):
     if not prior or not frames["M15"]:
         return None
     p = prior["artifact"]
-    if p.get("weight_hash") and digest(p["q"]) != p["weight_hash"]:
+    expected=p.get("weight_hash") or prior.get("historical",{}).get("learning_audit",{}).get("incumbent_weight_hash")
+    if expected and digest(p["q"]) != expected:
         raise ValueError("PriorWeightHashMismatch")
     result = retention.fit(frames, engine.features, prior, min_new=MIN_NEW)
     if not result:
