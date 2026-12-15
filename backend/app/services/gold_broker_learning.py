@@ -405,5 +405,8 @@ async def refresh():
     from app.services.gold_entry_research import refresh as refresh_entry
     entry=await refresh_entry()
     result["adaptive_entry"]=entry
-    result["asset_errors"]={**result.get("asset_errors",{}),**specialist.get("asset_errors",{}),**entry.get("asset_errors",{})}
+    from app.services.gold_incremental_research import refresh as refresh_incremental
+    incremental=await refresh_incremental()
+    result["incremental_research"]=incremental
+    result["asset_errors"]={**result.get("asset_errors",{}),**specialist.get("asset_errors",{}),**entry.get("asset_errors",{}),**incremental.get("asset_errors",{})}
     return result
