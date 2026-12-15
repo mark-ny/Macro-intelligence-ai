@@ -41,17 +41,18 @@ async def bounded(client,url,maximum,**kwargs):
 def valid_voice(v):
     return isinstance(v,dict) and type(v.get("duration")) is int and 1<=v["duration"]<=45 and (v.get("file_size") is None or (type(v.get("file_size")) is int and 1<=v["file_size"]<=MAX_AUDIO)) and isinstance(v.get("file_id"),str) and 1<=len(v["file_id"])<=512 and v.get("mime_type") in (None,"audio/ogg","audio/opus")
 
-async def transcribe(token,v):
+async def transcribe(token,v,provider="openrouter"):
     if not valid_voice(v):raise ValueError("Send an Ogg/Opus voice note up to 45 seconds and 1 MB.")
     s=get_settings()
-    if not s.openrouter_api_key.strip():raise chat_service.ChatNotConfigured()
+    if provider not in ("openrouter","groq"):raise ValueError("Unknown transcription provider")
+    if not (s.groq_api_key if provider=="groq" else s.openrouter_api_key).strip():raise chat_service.ChatNotConfigured()
     async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=5),follow_redirects=False) as client:
         res=await client.post("https://api.telegram.org/bot"+token+"/getFile",json={"file_id":v["file_id"]})
         if res.status_code!=200:raise ValueError("Voice file unavailable")
         data=res.json();path=(data.get("result") or {}).get("file_path")
         if data.get("ok") is not True or not isinstance(path,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+",path) or ".." in path:raise ValueError("Voice file unavailable")
         audio=await bounded(client,"https://api.telegram.org/file/bot"+token+"/"+path,MAX_AUDIO)
-        return await transcribe_audio(audio,"ogg")
+        return await transcribe_groq(audio,"ogg") if provider=="groq" else await transcribe_audio(audio,"ogg")
 
 def audio_format(audio,mime):
     if not isinstance(audio,bytes) or not 1<=len(audio)<=MAX_AUDIO:raise ValueError("Invalid audio size")
@@ -67,6 +68,24 @@ async def transcribe_audio(audio,mime):
     await asyncio.to_thread(chat_service._reserve_request,s)
     async with httpx.AsyncClient(timeout=httpx.Timeout(35,connect=5),follow_redirects=False) as client:
         res=await client.post(API+"/audio/transcriptions",headers={"Authorization":"Bearer "+s.openrouter_api_key},json={"model":STT,"input_audio":{"data":base64.b64encode(audio).decode("ascii"),"format":fmt},"response_format":"json"})
+        if res.status_code==429:raise chat_service.ChatRateLimited()
+        if res.status_code!=200:raise VoiceProviderError(res.status_code)
+        text=res.json().get("text")
+        if not isinstance(text,str) or not 1<=len(text.strip())<=2000:raise ValueError("No usable transcript")
+        return text.strip()
+
+async def transcribe_groq(audio,mime):
+    """Explicitly opted-in Telegram provider; bounded uploads, no persistence."""
+    fmt=audio_format(audio,mime)
+    s=get_settings();key=s.groq_api_key.strip()
+    if not key or key=="REPLACE_ME":raise chat_service.ChatNotConfigured()
+    await asyncio.to_thread(chat_service._reserve_request,s)
+    mime_type={"ogg":"audio/ogg","webm":"audio/webm","wav":"audio/wav"}[fmt]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(35,connect=5),follow_redirects=False) as client:
+        res=await client.post("https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization":"Bearer "+key},
+            files={"file":("voice."+fmt,audio,mime_type)},
+            data={"model":"whisper-large-v3-turbo","response_format":"json"})
         if res.status_code==429:raise chat_service.ChatRateLimited()
         if res.status_code!=200:raise VoiceProviderError(res.status_code)
         text=res.json().get("text")
@@ -107,10 +126,13 @@ async def accept(uid,token,chat,voice,background):
                 body="Use /voice on to consent to voice transcription." if not state.get("voice") else "Voice consent saved, but the server voice feature is disabled. Enable TELEGRAM_VOICE_ENABLED on Render."
                 status,error,mid=await telegram_send(token,chat,body)
                 await asyncio.to_thread(assistant.finish,key,status,error,mid);return
-            text=await transcribe(token,voice)
+            provider=state.get("voice_provider","openrouter")
+            text=await transcribe(token,voice,provider)
         except Exception as exc:
             logger.warning("Telegram voice failure: type=%s provider_status=%s",type(exc).__name__,exc.status if isinstance(exc,VoiceProviderError) else None)
             body=failure_message(exc)
+            if isinstance(exc,VoiceProviderError) and exc.status==402 and locals().get("provider")=="openrouter":
+                body+=" Check OpenRouter credits, or use /voice groq after configuring GROQ_API_KEY."
             status,error,mid=await telegram_send(token,chat,body)
             await asyncio.to_thread(assistant.finish,key,status,error,mid);return
         # Transcripts are questions only, never interpreted as mutation commands.

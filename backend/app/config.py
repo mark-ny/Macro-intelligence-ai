@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     telegram_voice_enabled: bool = False
     telegram_autonomous_research_enabled: bool = False
     telegram_tts_voice: str = ""
+    groq_api_key: str = ""
     nasdaq_validated_alerts_enabled: bool = False
     telegram_webhook_secret: str = ""
     marginpad_enabled: bool = False

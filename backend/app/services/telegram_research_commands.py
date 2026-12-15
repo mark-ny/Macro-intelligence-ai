@@ -12,11 +12,14 @@ def compact(value):return json.dumps(value,default=str,ensure_ascii=False,indent
 def usage():return ("RESEARCH COMMAND CENTER\n/gold · /nasdaq — multi-timeframe research\n/chart gold — completed candle snapshot\n/liquidity gold — recent range boundaries\n/setups — evidence and objections\n/learning — validation and training\n/sessions — reviewed broker schedules\n/calendar — dated economic events\n/risk EQUITY PERCENT ENTRY STOP MULTIPLIER\n/alerts · /alert gold above 3000 · /unalert ID\n/journal NOTE · /journal · /forgetjournal\n/review — simulated ledger\n/manage ENTRY STOP TARGET OBSERVED FRACTION\n/agents gold — evidence desk\n/eventreminders on|off · /marketwatch on|off\n/watch gold|nasdaq|both\n/quiet START END (UTC) or /quiet off\n/briefings on|off\n/memory on|off · /clear\n/settings — preferences\n/ask QUESTION — AI analysis")
 async def run(cmd,uid,token,chat):
     name,_,arg=cmd.partition(" ");arg=arg.strip();scope=destination_hash(token,chat);now=datetime.now(timezone.utc)
-    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history\n/voice on|off · /backtest gold|nasdaq\n/mentor · /quiz A|B · /mistake TAG NOTE · /mentor progress\n/autonomy on|off · /diagnostics on|off"
+    if name=="/menu":return usage()+"\n/link CODE — pair with website administrator\n/unlink — remove shared history\n/voice on|groq|off · /backtest gold|nasdaq\n/mentor · /quiz A|B · /mistake TAG NOTE · /mentor progress\n/autonomy on|off · /diagnostics on|off"
     if name=="/voice":
-        if arg not in ("on","off"):return "Use /voice on to consent to sending voice notes to OpenRouter, or /voice off."
-        await asyncio.to_thread(store.change,scope,lambda s:s.update(voice=arg=="on"))
-        return "Voice preference saved. Server enablement and free model availability required; spoken replies require a configured voice ID."
+        if arg not in ("on","groq","off"):return "Use /voice on to consent to OpenRouter transcription, /voice groq to consent to sending recordings to Groq for transcription (transcripts and spoken replies may still use OpenRouter), or /voice off."
+        provider="groq" if arg=="groq" else "openrouter"
+        await asyncio.to_thread(store.change,scope,lambda s:s.update(voice=arg!="off",voice_provider=provider))
+        if arg=="off":return "Voice disabled."
+        if arg=="groq":return "Groq transcription consent saved. Requires GROQ_API_KEY on the server. AI answers and spoken replies still use OpenRouter."
+        return "Voice preference saved. OpenRouter transcription selected; spoken replies require a configured voice ID."
     if name=="/link":
         from app.services import assistant_link
         if not await asyncio.to_thread(assistant_link.pair,scope,arg):return "Pairing code invalid or expired."
