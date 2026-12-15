@@ -21,7 +21,19 @@ class VoiceProviderError(RuntimeError):
         self.status=status
         super().__init__("Voice provider request failed")
 
+class VoiceTransportError(RuntimeError):
+    def __init__(self,stage,cause):
+        self.stage=stage
+        self.cause_type=type(cause).__name__
+        super().__init__("Voice transport failed")
+
 def failure_message(exc):
+    if isinstance(exc,VoiceTransportError):
+        if exc.stage=="telegram_file_lookup":
+            return "Telegram could not provide the recording file after retries. Please resend the recording later; your transcription quota was not used."
+        if exc.stage=="telegram_audio_download":
+            return "Telegram recording download failed after retries. Please resend the recording later; your transcription quota was not used."
+        return "The selected transcription provider could not be reached. Try again later or type your question."
     if isinstance(exc,chat_service.ChatRateLimited):return "Voice request quota reached. Try again later or type your question."
     if isinstance(exc,chat_service.ChatNotConfigured):return "Voice provider API key is not configured on the server."
     if isinstance(exc,VoiceProviderError):
@@ -35,6 +47,7 @@ def failure_message(exc):
 
 async def bounded(client,url,maximum,**kwargs):
     async with client.stream("GET",url,**kwargs) as res:
+        if res.status_code in (502,503,504):raise VoiceProviderError(res.status_code)
         if res.status_code!=200:raise ValueError("Audio download unavailable")
         out=bytearray()
         async for chunk in res.aiter_bytes():
@@ -52,14 +65,42 @@ async def transcribe(token,v,provider="openrouter"):
     s=get_settings()
     if provider not in ("openrouter","groq"):raise ValueError("Unknown transcription provider")
     if not (s.groq_api_key if provider=="groq" else s.openrouter_api_key).strip():raise chat_service.ChatNotConfigured()
-    async with httpx.AsyncClient(timeout=httpx.Timeout(25,connect=5),follow_redirects=False) as client:
-        res=await client.post("https://api.telegram.org/bot"+token+"/getFile",json={"file_id":v["file_id"]})
-        if res.status_code!=200:raise ValueError("Voice file unavailable")
-        data=res.json();path=(data.get("result") or {}).get("file_path")
-        if data.get("ok") is not True or not isinstance(path,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+",path) or ".." in path:raise ValueError("Voice file unavailable")
-        maximum=MAX_GROQ_AUDIO if provider=="groq" else MAX_AUDIO
-        audio=await bounded(client,"https://api.telegram.org/file/bot"+token+"/"+path,maximum)
+    maximum=MAX_GROQ_AUDIO if provider=="groq" else MAX_AUDIO
+    audio=await telegram_audio(token,v["file_id"],maximum)
+    try:
         return await transcribe_groq(audio,"ogg",v["duration"]) if provider=="groq" else await transcribe_audio(audio,"ogg")
+    except (httpx.TransportError,asyncio.TimeoutError) as exc:
+        raise VoiceTransportError("transcription_provider",exc) from None
+
+async def retry_telegram(stage,operation):
+    """Only retry idempotent file retrieval; never resend a chat message."""
+    for attempt in range(3):
+        try:
+            return await asyncio.wait_for(operation(),timeout=35)
+        except (httpx.TransportError,asyncio.TimeoutError) as exc:
+            logger.info("Telegram audio transport: stage=%s attempt=%s type=%s",stage,attempt+1,type(exc).__name__)
+            if attempt==2:raise VoiceTransportError(stage,exc) from None
+            await asyncio.sleep(1+attempt)
+        except VoiceProviderError as exc:
+            if exc.status not in (502,503,504):raise
+            logger.info("Telegram audio transport: stage=%s attempt=%s status=%s",stage,attempt+1,exc.status)
+            if attempt==2:raise VoiceTransportError(stage,exc) from None
+            await asyncio.sleep(1+attempt)
+
+async def telegram_audio(token,file_id,maximum):
+    async def lookup():
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=12),follow_redirects=False) as client:
+            res=await client.post("https://api.telegram.org/bot"+token+"/getFile",json={"file_id":file_id})
+            if res.status_code in (502,503,504):raise VoiceProviderError(res.status_code)
+            if res.status_code!=200:raise ValueError("Voice file unavailable")
+            data=res.json();path=(data.get("result") or {}).get("file_path")
+            if data.get("ok") is not True or not isinstance(path,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+",path) or ".." in path:raise ValueError("Voice file unavailable")
+            return path
+    path=await retry_telegram("telegram_file_lookup",lookup)
+    async def download():
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=12),follow_redirects=False) as client:
+            return await bounded(client,"https://api.telegram.org/file/bot"+token+"/"+path,maximum)
+    return await retry_telegram("telegram_audio_download",download)
 
 def audio_format(audio,mime,maximum=MAX_AUDIO):
     if not isinstance(audio,bytes) or not 1<=len(audio)<=maximum:raise ValueError("Invalid audio size")
@@ -183,7 +224,7 @@ async def accept(uid,token,chat,voice,background):
             provider=state.get("voice_provider","openrouter")
             text=await transcribe(token,voice,provider)
         except Exception as exc:
-            logger.warning("Telegram voice failure: type=%s provider_status=%s",type(exc).__name__,exc.status if isinstance(exc,VoiceProviderError) else None)
+            logger.warning("Telegram voice failure: type=%s stage=%s cause_type=%s provider_status=%s",type(exc).__name__,getattr(exc,"stage",None),getattr(exc,"cause_type",None),exc.status if isinstance(exc,VoiceProviderError) else None)
             body=failure_message(exc)
             if isinstance(exc,VoiceProviderError) and exc.status==402 and locals().get("provider")=="openrouter":
                 body+=" Check OpenRouter credits, or use /voice groq after configuring GROQ_API_KEY."
