@@ -131,7 +131,8 @@ def report():
     key = scope()
     row = load(db, key)
     learned = outcomes(db, key, feed.now())
-    return {"state": "risk_paused" if row and row["paused"] else "collecting_practice",
+    from app.services import gold_practice_diagnostics as diagnostics
+    return {"diagnostics": diagnostics.report(), "state": "risk_paused" if row and row["paused"] else "collecting_practice",
             "account": row["state"] if row else paper.initial(),
             "feedback": learned, "version": VERSION,
             "updated_at": row.get("updated_at") if row else None,
