@@ -101,20 +101,38 @@ async def paper_loop():
             # Separate practice account; no research events reach notify().
             from app.services import gold_practice_lane as practice
             from app.services import broker_session_calendar as calendar
+            from app.services import gold_practice_diagnostics as diagnostics
             now=feed.now();practice_candidates=[]
-            if calendar.status(learning.symbol(),now)["state"] not in ("reviewed_closed","review_required"):
-                for raw in RADAR.get("practice_candidates",[]):
-                    if now>=feed.parse(raw["expires_at"]):continue
-                    checked=radar.qualify(raw,quote,now)
-                    if checked:
-                        checked["expires_at"]=min(checked["expires_at"],raw["expires_at"])
-                        practice_candidates.append(checked)
-            await asyncio.to_thread(practice.tick,quote,practice_candidates)
+            decisions=list(RADAR.get("practice_decisions",[]))
+            closed=calendar.status(learning.symbol(),now)["state"] in ("reviewed_closed","review_required")
+            for raw in RADAR.get("practice_candidates",[]):
+                reason="session_closed_or_unreviewed" if closed else "setup_expired" if now>=feed.parse(raw["expires_at"]) else diagnostics.quote_reason(raw,quote,now)
+                if reason:
+                    decisions.append(diagnostics.identify(raw,reason));continue
+                checked=radar.qualify(raw,quote,now)
+                if checked:
+                    checked["expires_at"]=min(checked["expires_at"],raw["expires_at"])
+                    practice_candidates.append(checked)
+                else:
+                    decisions.append(diagnostics.identify(raw,"quote_revalidation_failed"))
+            decisions.extend(await asyncio.to_thread(practice.tick,quote,practice_candidates) or [])
+            selected={(p["model"],p["side"],p["confirmed_at"]) for p in RADAR.get("qualified",[])}
+            for raw in RADAR.get("candidates",[]):
+                if (raw["model"],raw["side"],raw["confirmed_at"]) not in selected:
+                    decisions.append(diagnostics.identify(raw,RADAR.get("validation",{}).get("model_state") if RADAR.get("state")=="model_abstained" else RADAR.get("state","not_selected"),"qualified"))
+            if not decisions:
+                decisions=[diagnostics.identify({},RADAR.get("state","unavailable"))]
+            await asyncio.to_thread(diagnostics.persist,decisions,now)
         except asyncio.CancelledError:raise
         except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
         await asyncio.sleep(10)
+async def incremental_loop():
+    from app.services import gold_incremental_research as incremental
+    while True:
+        await incremental.refresh()
+        await asyncio.sleep(900)
 def start():
-    if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop())])
+    if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop()),asyncio.create_task(incremental_loop())])
 async def stop():
     for t in TASKS:t.cancel()
     if TASKS:await asyncio.gather(*TASKS,return_exceptions=True)
