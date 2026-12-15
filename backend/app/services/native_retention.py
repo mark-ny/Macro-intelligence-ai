@@ -8,7 +8,7 @@ from app.services.tickerall_service import parse
 
 VERSION="native-retention-challenger-v1"
 MIN_NEW=100
-def fit(frames,feature_fn,previous):
+def fit(frames,feature_fn,previous,min_new=MIN_NEW):
     if not previous:return None
     prior=previous["artifact"];cutoff=parse(prior["trained_through"])
     old=np.asarray(prior["q"],dtype=float)
@@ -17,7 +17,7 @@ def fit(frames,feature_fn,previous):
     # A transition belongs to new data only if both observations follow cutoff.
     # It must be contiguous and have a valid causal feature state.
     eligible=[i for i in range(len(bars)-1) if stamps[i]>cutoff and states[i] is not None and stamps[i+1]-stamps[i]==timedelta(minutes=15)]
-    if len(eligible)<MIN_NEW:return None
+    if len(eligible)<min_new:return None
     eligible_set=set(eligible)
     q=old.copy();rng=np.random.default_rng(2206);seen=set();failures={};updates=0
     # Reset exposure at discontinuities. Rehearse adverse observed transitions
