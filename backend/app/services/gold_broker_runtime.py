@@ -98,6 +98,15 @@ async def paper_loop():
             event=await asyncio.to_thread(paper.tick,quote,candidate)
             if candidate and event and event[1]=="opened" and event[2].get("policy_id")==candidate.get("policy_id") and event[2].get("accuracy_gate"):await notify(candidate={**candidate,"accuracy_gate":True,"entry":event[2]["entry"]})
             if event:await notify(event=event)
+        except asyncio.CancelledError:raise
+        except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
+        await asyncio.sleep(10)
+async def practice_loop():
+    # Separate from primary alerts and their network round trips.
+    global DIAGNOSTIC
+    while True:
+        try:
+            quote=stream.snapshot()["quotes"].get(learning.symbol())
             # Separate practice account; no research events reach notify().
             from app.services import gold_practice_lane as practice
             from app.services import broker_session_calendar as calendar
@@ -124,7 +133,7 @@ async def paper_loop():
                 decisions=[diagnostics.identify({},RADAR.get("state","unavailable"))]
             await asyncio.to_thread(diagnostics.persist,decisions,now)
         except asyncio.CancelledError:raise
-        except Exception as exc:DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
+        except Exception as exc:DIAGNOSTIC="practice:"+type(exc).__name__
         await asyncio.sleep(10)
 async def incremental_loop():
     from app.services import gold_incremental_research as incremental
@@ -132,7 +141,7 @@ async def incremental_loop():
         await incremental.refresh()
         await asyncio.sleep(900)
 def start():
-    if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop()),asyncio.create_task(incremental_loop())])
+    if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop()),asyncio.create_task(practice_loop()),asyncio.create_task(incremental_loop())])
 async def stop():
     for t in TASKS:t.cancel()
     if TASKS:await asyncio.gather(*TASKS,return_exceptions=True)
