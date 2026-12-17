@@ -118,10 +118,11 @@ def run():
         result={"candidate":assess(data,bars,np.asarray(a["q"]),start,end),
                 "restricted_comparator":assess(data,bars,np.asarray(a["baseline_q"]),start,end,True),
                 "strategies":strategy_replay(bars,data,start,end),"evaluation_hash":digest(bars[start:end]),
-                "bars":FORWARD,"automatic_promotion":False,"real_orders":False}
+                "bars":FORWARD,"baseline_version":a.get("baseline_version"),"automatic_promotion":False,"real_orders":False}
         engine.scoped("broker_learning_cohorts").update({"forward":result,"evaluated_at":feed.iso(now)}).eq("id",latest["id"]).is_("evaluated_at","null").execute()
     if latest and latest["observation_date"]==now.date().isoformat():return {"state":"daily_frozen","asset_errors":{}}
-    baseline=(engine.cohorts().limit(1).execute().data or [None])[0]
+    from app.services import gold_incremental_research as incremental
+    baseline=(incremental.query().limit(1).execute().data or [None])[0] or (engine.cohorts().limit(1).execute().data or [None])[0]
     if not baseline:return {"state":"waiting_for_baseline","asset_errors":{}}
     frames=engine.load(480);bars=frames["M15"]
     if len(bars)<240 or not all(frames.values()) or now-feed.parse(bars[-1]["datetime"])>timedelta(minutes=30):return {"state":"awaiting_history","asset_errors":{}}
@@ -132,8 +133,11 @@ def run():
     # updates over the same data and no reuse of forward results for selection.
     q,audit=train(data,bars)
     base=baseline["artifact"]["q"]
+    expected=baseline["artifact"].get("weight_hash") or baseline.get("historical",{}).get("learning_audit",{}).get("incumbent_weight_hash")
+    if expected and digest(base)!=expected:raise ValueError("ComparatorHashMismatch")
+    if np.asarray(base).shape!=SHAPE or not np.isfinite(np.asarray(base,dtype=float)).all():raise ValueError("InvalidComparator")
     artifact={"q":q.tolist(),"weight_hash":digest(q.tolist()),"baseline_q":base,"baseline_hash":digest(base),
-        "trained_through":bars[-1]["datetime"],"context":{f:frames[f][-n:] for f,n in (("M15",160),("H1",80),("H4",40))}}
+        "baseline_version":baseline["version"],"baseline_id":baseline["id"],"trained_through":bars[-1]["datetime"],"context":{f:frames[f][-n:] for f,n in (("M15",160),("H1",80),("H4",40))}}
     historical={"state":"frozen_research_only","training":audit,"training_bars":len(bars),
         "strategies":strategy_replay(bars,data,96,len(bars)),
         "weight_hash":artifact["weight_hash"],"automatic_promotion":False,"real_orders":False,
