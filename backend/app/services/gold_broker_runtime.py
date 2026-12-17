@@ -136,9 +136,10 @@ async def practice_loop():
         except Exception as exc:DIAGNOSTIC="practice:"+type(exc).__name__
         await asyncio.sleep(10)
 async def incremental_loop():
-    from app.services import gold_incremental_research as incremental
+    from app.services import gold_incremental_research as incremental,gold_exploratory_research as exploratory
     while True:
         await incremental.refresh()
+        await exploratory.refresh()
         await asyncio.sleep(900)
 def start():
     if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop()),asyncio.create_task(practice_loop()),asyncio.create_task(incremental_loop())])
