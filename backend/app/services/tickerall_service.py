@@ -110,6 +110,10 @@ def reconnect_error(resp):
     if resp.status_code in (401,403):return "BrokerReconnectAccessRejected"
     if resp.status_code==429:return "BrokerReconnectRateLimited"
     if resp.status_code==404:return "BrokerReconnectEndpointUnavailable"
+    if code=="BROKER_ACCOUNT_INVALID":return "BrokerReconnectAccountInvalid"
+    if code=="BROKER_NOT_FOUND":
+        if details.get("discovery")=="failed":return "BrokerReconnectDiscoveryFailed"
+        return "BrokerReconnectServerNotFound"
     if code=="BROKER_UNREACHABLE":return "BrokerReconnectUnreachable"
     return "BrokerReconnectHTTP"+str(resp.status_code)
 
@@ -180,8 +184,8 @@ async def recover():
                 resp=await client.post(BASE+endpoint,headers={"Authorization":"Bearer "+s.tickerall_api_key,"Idempotency-Key":str(uuid4())},json=payload)
             if resp.status_code not in (200,202):
                 error=reconnect_error(resp)
-                if resp.status_code in (429,503) or error=="BrokerReconnectAccountNotReady":rate_wait=retry_after(resp)
-                if error in ("BrokerReconnectCredentialRejected","BrokerReconnectAccessRejected","BrokerReconnectEndpointUnavailable","BrokerReconnectInvestorRequired","BrokerReconnectAccountScope","BrokerReconnectPlanRejected","BrokerReconnectManualChangeRequired"):
+                if resp.status_code in (422,429,503) or error=="BrokerReconnectAccountNotReady":rate_wait=retry_after(resp)
+                if error in ("BrokerReconnectCredentialRejected","BrokerReconnectAccessRejected","BrokerReconnectEndpointUnavailable","BrokerReconnectInvestorRequired","BrokerReconnectAccountScope","BrokerReconnectPlanRejected","BrokerReconnectManualChangeRequired","BrokerReconnectAccountInvalid","BrokerReconnectServerNotFound"):
                     RECOVERY.update(state="operator_action_required",next_attempt=time.monotonic()+3600)
                 raise FeedError(error)
             confirm_session_response(resp,s,endpoint)

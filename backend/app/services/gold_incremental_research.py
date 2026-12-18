@@ -3,7 +3,7 @@ import asyncio
 from datetime import timedelta
 import numpy as np
 from app.services import gold_broker_learning as engine, native_retention as retention
-from app.services import tickerall_service as feed
+from app.services import tickerall_service as feed, gold_alignment_research as alignment
 from app.services.continuous_learning_service import digest
 from app.services.intraday_learning_service import SHAPE
 
@@ -36,6 +36,12 @@ def freeze(frames, prior):
                   "weights_changed": result["weight_hash"] != result["prior_hash"],
                   "trained_through": result["trained_through"], "required_new_transitions": MIN_NEW,
                   "automatic_promotion": False, "real_orders": False}
+    if len(frames["M15"]) >= 240:
+        data = engine.features(frames)
+        if sum(s is not None for s in data[2]) >= 100:
+            pair = alignment.freeze(data, frames["M15"])
+            artifact["alignment_pair"] = pair
+            historical["alignment_pair"] = {"version": alignment.VERSION, "hash": pair["hash"]}
     return artifact, historical
 
 
@@ -58,12 +64,19 @@ def evaluate(row):
         q = np.asarray(a[key], dtype=float)
         if q.shape != SHAPE or not np.isfinite(q).all():
             raise ValueError("InvalidFrozenWeights")
-        results.append(engine.evaluate(data, frames["M15"], q, start, end))
+        score = engine.evaluate(data, frames["M15"], q, start, end)
+        score["decision_counts"] = alignment.abstentions(data, start, end, q)
+        results.append(score)
     candidate, prior = results
-    return {"state": "diagnostic_only", "candidate": candidate, "prior": prior,
+    report = {"state": "diagnostic_only", "candidate": candidate, "prior": prior,
             "bars": FORWARD, "start": bars[start]["datetime"], "end": bars[end-1]["datetime"],
             "evaluation_hash": digest(bars[start:end]), "weight_hash": a["weight_hash"],
             "automatic_promotion": False, "real_orders": False}
+
+    # Previously frozen cohorts finish without retrofitting new policies.
+    if "alignment_pair" in a:
+        report["alignment_pair"] = alignment.compare(a["alignment_pair"], data, bars, start, end)
+    return report
 
 
 def run():
@@ -85,6 +98,12 @@ def run():
     if not trained:
         return {"state": "collecting_new_transitions", "required": MIN_NEW, "asset_errors": {}}
     artifact,historical = trained
+    from app.services.gold_practice_diagnostics import confirmation_replay
+    # A delayed M5 read must not block the independent M15 research cycle.
+    try:
+        historical["confirmation_replay"] = confirmation_replay(frames["M15"], engine.read("M5", 320))
+    except Exception as exc:
+        historical["confirmation_replay"] = {"state": "unavailable", "error": type(exc).__name__}
     record = {"dataset": feed.dataset(), "symbol": engine.symbol(), "version": VERSION,
               "observation_date": now.date().isoformat(), "frozen_at": feed.iso(feed.now()),
               "artifact": artifact, "historical": historical}

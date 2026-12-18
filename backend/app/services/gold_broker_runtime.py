@@ -7,22 +7,91 @@ from app.services.telegram_alert_service import configuration,valid_config,deliv
 from app.services.signal_lifecycle_service import destination_hash
 TASKS=[];RADAR={"state":"disabled","qualified":[],"candidates":[]};DIAGNOSTIC=None
 def enabled():return feed.configured() and bool(learning.symbol()) and get_settings().tickerall_live_research_enabled
-async def refresh_prices(full=True):
-    """Bounded REST collection, independent of optional WebSocket.
-    Account verification prevents candle requests on cold sessions."""
-    t=feed.now();symbol=learning.symbol()
+
+
+class RefreshFailure(feed.FeedError):
+    def __init__(self, frame, reason):
+        self.frame = frame
+        self.reason = reason
+        super().__init__(f"{frame}_{reason}")
+
+
+def failure_code(exc):
+    # Only persist fixed categories. Provider messages can contain remote data.
+    if isinstance(exc, RefreshFailure):
+        return exc.reason
+    if isinstance(exc, feed.FeedError):
+        code = str(exc)
+        if code == "BrokerReconnectCooldown":
+            code = feed.RECOVERY.get("last_error") or code
+        reconnect = {
+            "BrokerReconnectHTTP422": "reconnect_422_unknown",
+            "BrokerReconnectAccountInvalid": "reconnect_account_invalid",
+            "BrokerReconnectServerNotFound": "reconnect_server_not_found",
+            "BrokerReconnectDiscoveryFailed": "reconnect_discovery_failed",
+            "BrokerReconnectUnreachable": "reconnect_unreachable",
+            "BrokerReconnectAccountNotReady": "reconnect_not_ready",
+        }
+        if code in reconnect:
+            return reconnect[code]
+        if code in {"HTTPStatus429", "ProviderRateCooldown", "BrokerReconnectRateLimited"}:
+            return "rate_limited"
+        if code in {"BrokerMarketClosed", "BrokerSessionCold", "BrokerReconnectCooldown",
+                    "BrokerReconnectNotConfirmed", "HTTPStatus409"}:
+            return "session_unavailable"
+        if code in {"ReadTimeout", "ConnectTimeout", "ConnectError", "ReadError",
+                    "RemoteProtocolError"} or code.startswith("HTTPStatus5"):
+            return "transport_error"
+        return "provider_rejected"
+    return "storage_or_scan_error"
+
+
+async def collect_frame(symbol, frame, hours, compact=False):
+    end = feed.now()
+    duration = timedelta(seconds=feed.FRAMES[frame])
+    start = end - (duration * 6 if compact else timedelta(hours=hours))
+    rows, report = await feed.request_window(symbol, frame, start, end)
+    if rows:
+        await asyncio.to_thread(feed.store, symbol, frame, rows)
+    if report["truncated"] or report["coverage"] != "complete":
+        raise RefreshFailure(frame, "partial_history")
+    if not rows or not timedelta(0) <= end - feed.parse(rows[-1]["bar_start"]) - duration < duration:
+        raise RefreshFailure(frame, "late_candle")
+
+
+async def refresh_prices(full=True, recovering=False):
+    """Retry only the failed frame once, within the same five-minute slot."""
+    t = feed.now()
+    symbol = learning.symbol()
+    slot = int(t.timestamp()) // 300
+    # A reconnect can span more than the normal 3h lookback. Refill the
+    # same account's native candles, never old setups, on the recovery scan.
+    windows = {"M5": 8 if recovering else 3}
+    if full:
+        windows["M15"] = 8 if recovering else 6
+        if recovering or t.minute < 15:
+            windows["H1"] = 24
+        if recovering or (t.hour % 4 == 0 and t.minute < 15):
+            windows["H4"] = 72
     async with feed.LOCK:
         await feed.verify_symbol(symbol)
-        windows={"M5":3}
-        if full:
-            windows["M15"]=6
-            if t.minute<15:windows["H1"]=24
-            if t.hour%4==0 and t.minute<15:windows["H4"]=72
-        for frame,hours in windows.items():
-            end=feed.now()
-            rows,report=await feed.request_window(symbol,frame,end-timedelta(hours=hours),end)
-            await asyncio.to_thread(feed.store,symbol,frame,rows)
-            if report["truncated"] or report["coverage"]!="complete":raise feed.FeedError("PartialLiveHistory")
+    for frame, hours in windows.items():
+        for attempt in range(2):
+            if int(feed.now().timestamp()) // 300 != slot:
+                raise RefreshFailure(frame, "slot_changed")
+            try:
+                async with feed.LOCK:
+                    await collect_frame(symbol, frame, hours, compact=bool(attempt))
+                break
+            except feed.FeedError as exc:
+                reason = failure_code(exc)
+                if (attempt or reason not in {"partial_history", "late_candle", "transport_error"}
+                        or feed.read_retry_remaining() or feed.retry_remaining()):
+                    raise RefreshFailure(frame, reason) from None
+                # Allow the just-closed candle to be published. Release the feed lock.
+                await asyncio.sleep(12)
+
+
 async def notify(candidate=None,event=None):
     s=get_settings();on,token,chat=configuration()
     if not (s.tickerall_broker_alerts_enabled and on and valid_config(token,chat)):return
@@ -60,25 +129,39 @@ async def notify(candidate=None,event=None):
     if result not in ("sent","duplicate","previous_attempt"):raise feed.FeedError("BrokerTelegramDeliveryFailed")
 async def market_loop():
     global RADAR,DIAGNOSTIC
-    last_slot=None;verified_slot=None;full_slot=None
+    last_slot=None;verified_slot=None;full_slot=None;outage_start=None
     while True:
         try:
             now=feed.now();slot=int(now.timestamp())//300
             quarter=slot//3
             if slot!=last_slot:
                 last_slot=slot
-                await refresh_prices(full=full_slot!=quarter)
+                RADAR={"state":"refreshing","qualified":[],"candidates":[]}
+                recovering = outage_start is not None and slot - outage_start >= 3
+                await refresh_prices(full=recovering or full_slot!=quarter, recovering=recovering)
+                outage_start=None
                 full_slot=quarter
                 verified_slot=slot
             if verified_slot!=slot:
                 # Do not revive a setup from previously stored data after a
                 # failed live refresh; wait for the next bounded slot.
                 await asyncio.sleep(30);continue
-            RADAR=await asyncio.to_thread(radar.scan)
+            if int(feed.now().timestamp()) // 300 != slot:
+                continue
+            result=await asyncio.to_thread(radar.scan)
+            if int(feed.now().timestamp()) // 300 != slot:
+                continue
+            RADAR=result
             DIAGNOSTIC=None
         except asyncio.CancelledError:raise
         except Exception as exc:
-            RADAR={"state":"unavailable","qualified":[],"candidates":[]}
+            if verified_slot != slot and outage_start is None:
+                outage_start = slot
+            phase = "scan" if verified_slot == slot else "refresh"
+            if isinstance(exc, RefreshFailure):
+                phase = exc.frame
+            RADAR={"state":"unavailable","qualified":[],"candidates":[],
+                   "failure_reason": f"{phase}_{failure_code(exc)}"}
             DIAGNOSTIC=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
         await asyncio.sleep(30)
 async def paper_loop():
@@ -112,9 +195,10 @@ async def practice_loop():
             from app.services import broker_session_calendar as calendar
             from app.services import gold_practice_diagnostics as diagnostics
             now=feed.now();practice_candidates=[]
-            decisions=list(RADAR.get("practice_decisions",[]))
+            snapshot = RADAR
+            decisions=list(snapshot.get("practice_decisions",[]))
             closed=calendar.status(learning.symbol(),now)["state"] in ("reviewed_closed","review_required")
-            for raw in RADAR.get("practice_candidates",[]):
+            for raw in snapshot.get("practice_candidates",[]):
                 reason="session_closed_or_unreviewed" if closed else "setup_expired" if now>=feed.parse(raw["expires_at"]) else diagnostics.quote_reason(raw,quote,now)
                 if reason:
                     decisions.append(diagnostics.identify(raw,reason));continue
@@ -124,13 +208,25 @@ async def practice_loop():
                     practice_candidates.append(checked)
                 else:
                     decisions.append(diagnostics.identify(raw,"quote_revalidation_failed"))
-            decisions.extend(await asyncio.to_thread(practice.tick,quote,practice_candidates) or [])
-            selected={(p["model"],p["side"],p["confirmed_at"]) for p in RADAR.get("qualified",[])}
-            for raw in RADAR.get("candidates",[]):
+            try:
+                decisions.extend(await asyncio.to_thread(practice.tick,quote,practice_candidates) or [])
+            except Exception as exc:
+                DIAGNOSTIC = "practice:" + type(exc).__name__
+                decisions.append(diagnostics.identify({}, "practice_account_update_failed"))
+            selected={(p["model"],p["side"],p["confirmed_at"]) for p in snapshot.get("qualified",[])}
+            for raw in snapshot.get("candidates",[]):
                 if (raw["model"],raw["side"],raw["confirmed_at"]) not in selected:
-                    decisions.append(diagnostics.identify(raw,RADAR.get("validation",{}).get("model_state") if RADAR.get("state")=="model_abstained" else RADAR.get("state","not_selected"),"qualified"))
+                    reason = snapshot.get("state", "not_selected")
+                    if reason == "model_abstained":
+                        reason = snapshot.get("validation", {}).get("model_state")
+                    decisions.append(diagnostics.identify(
+                        {**raw, "timeframe_votes": snapshot.get("timeframe_votes", {})}, reason, "qualified"))
             if not decisions:
-                decisions=[diagnostics.identify({},RADAR.get("state","unavailable"))]
+                if snapshot.get("state") == "refreshing":
+                    await asyncio.sleep(10)
+                    continue
+                reason = snapshot.get("failure_reason") or snapshot.get("state", "unavailable")
+                decisions=[diagnostics.identify({},reason)]
             await asyncio.to_thread(diagnostics.persist,decisions,now)
         except asyncio.CancelledError:raise
         except Exception as exc:DIAGNOSTIC="practice:"+type(exc).__name__
