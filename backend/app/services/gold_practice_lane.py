@@ -90,6 +90,9 @@ def advance(state, paused, quote, candidate, now):
         active = result["active"]
         active.update(policy_id=VERSION, entry_regime=raw.get("entry_regime"),
                       accuracy_gate=False, research_lane=VERSION)
+        for key in ("path_basis", "confirmation_bar", "timeframe_votes"):
+            if key in candidate:
+                active[key] = candidate[key]
         event = (event[0], event[1], active)
     return result, stopped, event
 
@@ -133,7 +136,12 @@ def tick(quote, candidates):
                 or current["unknown_today"]>=recovery.MAX_UNKNOWN_DAY)
     if candidates and not current["active"] and not row["paused"] and not primary["paused"] and not risk_block:
         candidate=select(candidates,learned)
-    state,paused,event=advance(current,(row["paused"] and not resumed) or primary["paused"],quote,candidate,now)
+    # Database reads can outlast a quote or a stream reconnect.
+    now = feed.now()
+    path_failure = None
+    if candidate and candidate.get("path_basis") == "sampled_native_ask":
+        path_failure = diagnostics.sampled_path_reason(candidate, now)
+    state,paused,event=advance(current,(row["paused"] and not resumed) or primary["paused"],quote,None if path_failure else candidate,now)
     # A recovery tick never opens a position. Primary pause remains authoritative.
     stopped=(row["paused"] and not resumed) or (paused and not primary["paused"]) or risk_block
     if risk_block and not state.get("active"):
@@ -159,6 +167,7 @@ def tick(quote, candidates):
         elif risk_block:reason="unknown_risk_reserve_or_account_limit"
         elif row["state"]["active"]:reason="existing_virtual_position"
         elif p is not candidate:reason="another_candidate_selected"
+        elif path_failure:reason=path_failure
         elif event and event[1]=="opened":reason="virtual_entry_pending_commit"
         elif row["state"]["equity"]<=0 or row["state"]["equity"]<=row["state"]["day_start_equity"]*(1-paper.DAILY_LOSS):reason="daily_loss_or_equity_guard"
         elif now>=feed.parse(p["expires_at"]):reason="setup_expired"

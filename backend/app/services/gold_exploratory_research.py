@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import timedelta
 import numpy as np
 from app.services import tickerall_service as feed,gold_broker_learning as engine
-from app.services.intraday_learning_service import SHAPE,action
+from app.services.intraday_learning_service import SHAPE,action,allowed
 from app.services.intraday_models_service import MODELS,patterns
 from app.services.gold_paper_feedback import regime,REGIMES
 from app.services.continuous_learning_service import digest
@@ -21,7 +21,7 @@ def pick(q,s,p):
     return max(ACTIONS,key=lambda a:(float(q[s+(p+1,a+1)]),a==0)) if s is not None else 0
 
 
-def train(data,bars,prior=None):
+def train(data,bars,prior=None,*,restricted=False):
     """Explicit simulated close-to-next-close rewards for every action.
     Costs apply on position changes; no fabricated observation in a gap.
     """
@@ -34,11 +34,13 @@ def train(data,bars,prior=None):
             if states[i] is None or stamps[i+1]-stamps[i]!=timedelta(minutes=15):continue
             terminal=i==len(bars)-2 or states[i+1] is None or (i+2<len(bars) and stamps[i+2]-stamps[i+1]!=timedelta(minutes=15))
             move=float((prices[i+1]/prices[i]-1)*100)
+            choices = allowed(gates[i]) if restricted else ACTIONS
+            following = allowed(gates[i+1]) if restricted else ACTIONS
             for p in ACTIONS:
-                for a in ACTIONS:
+                for a in choices:
                     reward=a*move-engine.cost(bars[i])*abs(a-p)
                     if terminal:reward-=engine.cost(bars[i+1])*abs(a)
-                    future=0 if terminal else max(float(q[states[i+1]+(a+1,j+1)]) for j in ACTIONS)
+                    future=0 if terminal else max(float(q[states[i+1]+(a+1,j+1)]) for j in following)
                     idx=states[i]+(p+1,a+1)
                     q[idx]+=.06*(reward+.95*future-q[idx])
                     count+=1;seen.add(idx)

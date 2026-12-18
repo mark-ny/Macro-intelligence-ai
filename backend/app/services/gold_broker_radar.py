@@ -8,11 +8,27 @@ from app.services.ict_workspace_service import structure_events,gap_zones,order_
 def close_time(bar,frame):return feed.parse(bar["datetime"])+timedelta(seconds=feed.FRAMES[frame])
 def fresh(bar,frame,now,seconds):
     return 0<=(now-close_time(bar,frame)).total_seconds()<=seconds
-def m5_confirm(bars,side,now,setup_end):
-    if len(bars)<3:return False
-    b=bars[-3:];ts=[feed.parse(x["datetime"]) for x in b]
-    if any(y-x!=timedelta(minutes=5) for x,y in zip(ts,ts[1:])) or not fresh(b[-1],"M5",now,600) or close_time(b[-1],"M5")<=setup_end:return False
-    return b[-1]["close"]>max(x["high"] for x in b[:-1]) if side==1 else b[-1]["close"]<min(x["low"] for x in b[:-1])
+def confirmation_reason(bars, side, now, setup_end):
+    if now < setup_end + timedelta(minutes=5):
+        return "awaiting_completed_m5_after_setup"
+    if len(bars) < 3:
+        return "insufficient_m5_bars"
+    b = bars[-3:]
+    close = close_time(b[-1], "M5")
+    if close > now or close <= setup_end or now - close >= timedelta(minutes=5):
+        return "stale_or_incomplete_m5"
+    ts = [feed.parse(x["datetime"]) for x in b]
+    if any(y-x != timedelta(minutes=5) for x, y in zip(ts, ts[1:])):
+        return "missing_m5_coverage"
+    breakout = (b[-1]["close"] > max(x["high"] for x in b[:-1]) if side == 1
+                else b[-1]["close"] < min(x["low"] for x in b[:-1]))
+    return None if breakout else "m5_breakout_unconfirmed"
+
+
+def m5_confirm(bars, side, now, setup_end):
+    return confirmation_reason(bars, side, now, setup_end) is None
+
+
 def uninvalidated(p,bars,now):
     # Require all completed M5 observations since confirmation; a target
     # or stop already crossed on the bid path invalidates the idea.
@@ -72,6 +88,8 @@ def calculate(frames,m5,quote,now):
     _,_,states,gates=learning.features(frames)
     if not states or states[-1] is None:result["state"]="insufficient_aligned_timeframes";return result
     from app.services.gold_paper_feedback import regime
+    from app.services.gold_alignment_research import votes
+    result["timeframe_votes"] = votes(states[-1])
     side=gates[-1];result["market_regime"]=regime(states[-1],side);result["bias"]="long" if side==1 else "short" if side==-1 else "neutral"
     result["candidates"]=patterns(b)
     if not side:result["state"]="timeframes_not_aligned";return result

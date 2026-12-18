@@ -8,6 +8,9 @@ from app.services import tickerall_service as feed
 
 from app.services.forming_candles import FormingCandles
 
+from app.services.sampled_ask_path import AskHistory
+
+ASK_HISTORY = AskHistory()
 QUOTES={}
 FORMING=FormingCandles()
 STATE={"state":"disabled","diagnostic":None}
@@ -20,6 +23,7 @@ def ingest(frame,account_id,allowed,received):
     except (KeyError,ValueError,TypeError,OverflowError,feed.FeedError):return False
     symbol=frame["symbol"];old=QUOTES.get(symbol)
     if old and t<feed.parse(old["timestamp"]):return False
+    ASK_HISTORY.add(symbol,t,bid,ask)
     QUOTES[symbol]={"symbol":symbol,"timestamp":t.isoformat(),"received_at":received.isoformat(),"bid":bid,"ask":ask,"spread":ask-bid}
     FORMING.ingest(symbol,t,bid,received)
     return True
@@ -35,7 +39,7 @@ def snapshot():
 async def run():
     delay=2
     while True:
-        QUOTES.clear();FORMING.clear();STATE.update(state="connecting",diagnostic=None)
+        ASK_HISTORY.clear();QUOTES.clear();FORMING.clear();STATE.update(state="connecting",diagnostic=None)
         try:
             s=get_settings()
             info=await feed.discover();allowed=set(feed.symbols())
@@ -60,7 +64,7 @@ async def run():
             diagnostic=str(exc) if isinstance(exc,feed.FeedError) else type(exc).__name__
             STATE.update(state="reconnecting",diagnostic=diagnostic)
         # Share broker cooldown with REST collectors; clear stale quotes immediately.
-        QUOTES.clear();FORMING.clear()
+        ASK_HISTORY.clear();QUOTES.clear();FORMING.clear()
         await asyncio.sleep(feed.retry_delay(delay));delay=min(delay*2,120)
 
 def start():
@@ -74,4 +78,4 @@ async def stop():
         try:await TASK
         except asyncio.CancelledError:pass
         TASK=None
-    QUOTES.clear();STATE.update(state="disabled",diagnostic=None)
+    ASK_HISTORY.clear();QUOTES.clear();STATE.update(state="disabled",diagnostic=None)
