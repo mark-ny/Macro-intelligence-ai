@@ -100,10 +100,16 @@ def explore(frames, m5, quote, now):
         return [],[identify({},"no_detected_pattern")]
     candidates, decisions=[],[]
     for raw_p in raw:
-        p={**raw_p,"entry_regime":regime(states[-1],gates[-1]) if states else "unavailable"}
-        setup = feed.parse(p["confirmed_at"])
-        p["timeframe_votes"] = votes(states[-1]) if states else {}
-        if not states or states[-1] is None:
+        setup = feed.parse(raw_p["confirmed_at"])
+        # The third confirmation belongs to the original setup, even after
+        # the M15 rollover. Keep its feature votes and regime fixed.
+        index = -1 if setup == radar.close_time(b[-1], "M15") else -2
+        state = states[index] if len(states) >= -index else None
+        p = {**raw_p, "entry_regime": regime(state, gates[index]) if state is not None else "unavailable",
+             "timeframe_votes": votes(state)}
+        if now >= setup + timedelta(minutes=20):
+            reason = "setup_expired"
+        elif state is None or not states or states[-1] is None:
             reason = "missing_aligned_feature_coverage"
         else:
             reason = radar.confirmation_reason(m5, p["side"], now, setup)
@@ -161,7 +167,13 @@ def report():
     rows=(engine.scoped("broker_learning_cohorts").select("frozen_at,historical")
           .eq("dataset",feed.dataset()).eq("symbol",engine.symbol())
           .like("version",VERSION+"-%").order("frozen_at",desc=True).limit(40).execute().data or [])
-    return {"snapshots":rows,"summary":summarize(rows),"note":"Sampled decision observations, not unique trade counts or fills."}
+    from app.services import gold_rejection_review as rejection
+    try:
+        follow_up = rejection.report(VERSION)
+    except Exception as exc:
+        follow_up = {"state": "unavailable", "error": type(exc).__name__}
+    return {"snapshots": rows, "summary": summarize(rows), "rejected_setups": follow_up,
+            "note":"Sampled decision observations, not unique trade counts or fills."}
 
 
 def confirmation_replay(bars, m5):

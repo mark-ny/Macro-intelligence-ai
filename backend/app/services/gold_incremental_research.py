@@ -98,12 +98,15 @@ def run():
     if not trained:
         return {"state": "collecting_new_transitions", "required": MIN_NEW, "asset_errors": {}}
     artifact,historical = trained
-    from app.services.gold_practice_diagnostics import confirmation_replay
+    from app.services import gold_practice_diagnostics as diagnostics, gold_rejection_review as rejection
     # A delayed M5 read must not block the independent M15 research cycle.
     try:
-        historical["confirmation_replay"] = confirmation_replay(frames["M15"], engine.read("M5", 320))
+        five = engine.read("M5", 320)
+        historical["confirmation_replay"] = diagnostics.confirmation_replay(frames["M15"], five)
+        historical["rejected_setups"] = rejection.recent(five, diagnostics.VERSION)
     except Exception as exc:
-        historical["confirmation_replay"] = {"state": "unavailable", "error": type(exc).__name__}
+        key = "rejected_setups" if "confirmation_replay" in historical else "confirmation_replay"
+        historical[key] = {"state": "unavailable", "error": type(exc).__name__}
     record = {"dataset": feed.dataset(), "symbol": engine.symbol(), "version": VERSION,
               "observation_date": now.date().isoformat(), "frozen_at": feed.iso(feed.now()),
               "artifact": artifact, "historical": historical}

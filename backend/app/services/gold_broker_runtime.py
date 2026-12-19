@@ -127,12 +127,29 @@ async def notify(candidate=None,event=None):
         payload={"kind":"broker_paper_"+kind,"symbol":learning.symbol(),"event":p}
     result,error=await deliver(key,"XAUUSD",payload,body,token,chat)
     if result not in ("sent","duplicate","previous_attempt"):raise feed.FeedError("BrokerTelegramDeliveryFailed")
+def idle_reason(reason, now, calendar_state, fresh_quote):
+    if calendar_state == "reviewed_closed":
+        return "reviewed_closed"
+    # A weekend without a recent tick is not proof of a scheduled closure.
+    if (calendar_state == "unknown" and now.weekday() in (5, 6)
+            and not fresh_quote and reason == "M5_late_candle"):
+        return "weekend_no_fresh_m5"
+    return reason
+
+
 async def market_loop():
+    from app.services import broker_session_calendar as calendar
     global RADAR,DIAGNOSTIC
     last_slot=None;verified_slot=None;full_slot=None;outage_start=None
     while True:
         try:
             now=feed.now();slot=int(now.timestamp())//300
+            if calendar.status(learning.symbol(), now)["state"] == "reviewed_closed":
+                RADAR = {"state": "reviewed_closed", "qualified": [], "candidates": []}
+                last_slot = verified_slot = full_slot = None
+                DIAGNOSTIC = None
+                await asyncio.sleep(30)
+                continue
             quarter=slot//3
             if slot!=last_slot:
                 last_slot=slot
@@ -197,7 +214,8 @@ async def practice_loop():
             now=feed.now();practice_candidates=[]
             snapshot = RADAR
             decisions=list(snapshot.get("practice_decisions",[]))
-            closed=calendar.status(learning.symbol(),now)["state"] in ("reviewed_closed","review_required")
+            schedule = calendar.status(learning.symbol(),now)["state"]
+            closed = schedule in ("reviewed_closed","review_required")
             for raw in snapshot.get("practice_candidates",[]):
                 reason="session_closed_or_unreviewed" if closed else "setup_expired" if now>=feed.parse(raw["expires_at"]) else diagnostics.quote_reason(raw,quote,now)
                 if reason:
@@ -215,7 +233,9 @@ async def practice_loop():
                 decisions.append(diagnostics.identify({}, "practice_account_update_failed"))
             selected={(p["model"],p["side"],p["confirmed_at"]) for p in snapshot.get("qualified",[])}
             for raw in snapshot.get("candidates",[]):
-                if (raw["model"],raw["side"],raw["confirmed_at"]) not in selected:
+                if (raw["model"],raw["side"],raw["confirmed_at"]) in selected:
+                    decisions.append(diagnostics.identify(raw, "qualified_candidate_selected", "qualified"))
+                else:
                     reason = snapshot.get("state", "not_selected")
                     if reason == "model_abstained":
                         reason = snapshot.get("validation", {}).get("model_state")
@@ -226,6 +246,12 @@ async def practice_loop():
                     await asyncio.sleep(10)
                     continue
                 reason = snapshot.get("failure_reason") or snapshot.get("state", "unavailable")
+                reason = idle_reason(reason, now, schedule, paper.quote_valid(quote, now))
+                if reason in ("reviewed_closed", "weekend_no_fresh_m5"):
+                    # Keep the underlying feed diagnosis visible on the radar.
+                    # Idle polls have no setup and must not crowd out decisions.
+                    await asyncio.sleep(10)
+                    continue
                 decisions=[diagnostics.identify({},reason)]
             await asyncio.to_thread(diagnostics.persist,decisions,now)
         except asyncio.CancelledError:raise

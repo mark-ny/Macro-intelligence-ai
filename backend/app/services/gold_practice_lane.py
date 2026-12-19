@@ -45,8 +45,31 @@ def outcome_rows(db, key, now):
     return rows
 
 
+def fit_practice(rows, now):
+    """Keep pooled exploration counts, but isolate entry-session performance."""
+    from app.services.gold_session_specialists import session
+    grouped = {}
+    seen = set()
+    for row in rows[:feedback.MAX_ROWS]:
+        payload = row.get("payload") or {}
+        if payload.get("policy_id") != VERSION or not payload.get("id") or payload["id"] in seen:
+            continue
+        try:
+            at = feed.parse(payload["opened_at"])
+            if at >= now or feed.parse(row["event_at"]) > now:
+                continue
+        except (KeyError, TypeError, ValueError, AttributeError, feed.FeedError):
+            continue
+        seen.add(payload["id"])
+        grouped.setdefault(session(at), []).append(row)
+    result = feedback.fit([r for group in grouped.values() for r in group], now, context_fn=context_key)
+    result["sessions"] = {name: feedback.fit(group, now, context_fn=context_key)["buckets"]
+                          for name, group in grouped.items()}
+    return result
+
+
 def outcomes(db, key, now):
-    return feedback.fit(outcome_rows(db,key,now),now,context_fn=context_key)
+    return fit_practice(outcome_rows(db,key,now),now)
 
 
 def latest_gap(db,key):
@@ -55,25 +78,28 @@ def latest_gap(db,key):
     return rows[0] if rows else None
 
 
-def select(candidates, learned):
+def select(candidates, learned, entry_time=None):
     """Prefer less-observed contexts to collect evidence, not maximize confidence.
     Every candidate already passed technical, bid/ask and risk checks."""
     if not candidates:
         return None
     # Explore underrepresented strategies before repeated use of a single
     # winning model. Unknown outcomes are not counted as training examples.
+    from app.services.gold_session_specialists import session
+    local = (learned.get("sessions", {}).get(session(entry_time), {})
+             if entry_time is not None else learned.get("buckets", {}))
     totals={}
     for name,bucket in learned.get("buckets",{}).items():
         model=name.split("|",1)[0]
         totals[model]=totals.get(model,0)+bucket.get("n",0)
     def rank(p):
         k = context_key(p.get("model"), p.get("side"), p.get("entry_regime"))
-        bucket = learned.get("buckets", {}).get(k, {})
+        bucket = local.get(k, {})
         n = bucket.get("n", 0)
         # Explore under-observed contexts first; after warmup, prefer observed net R.
         # This preference is confined to the practice account.
         if n < feedback.MIN_BUCKET:
-            return (0, totals.get(p["model"],0), n, -p["net_rr"], p["model"])
+            return (0, n, totals.get(p["model"],0), -p["net_rr"], p["model"])
         return (1, -bucket.get("net_r", 0.0) / n, totals.get(p["model"],0), -p["net_rr"], p["model"])
     return min(candidates, key=rank)
 
@@ -88,7 +114,8 @@ def advance(state, paused, quote, candidate, now):
     result, stopped, event = paper.advance(state, paused, quote, raw, now)
     if event and event[1] == "opened":
         active = result["active"]
-        active.update(policy_id=VERSION, entry_regime=raw.get("entry_regime"),
+        from app.services.gold_session_specialists import session
+        active.update(entry_session=session(feed.parse(active["opened_at"])), policy_id=VERSION, entry_regime=raw.get("entry_regime"),
                       accuracy_gate=False, research_lane=VERSION)
         for key in ("path_basis", "confirmation_bar", "timeframe_votes"):
             if key in candidate:
@@ -122,7 +149,7 @@ def tick(quote, candidates):
         current["unknown_risk_reserve"]=sum(max(0.,float((x.get("payload") or {}).get("risk_usd") or 0.)) for x in unknown_rows)
         current["unknown_today"]=sum(feed.parse(x["event_at"]).date().isoformat()==day for x in unknown_rows)
     learned=current.get("practice_feedback")
-    if learned is None:
+    if learned is None or "sessions" not in learned:
         learned=outcomes(db,key,now)
         current["practice_feedback"]=learned
     candidate=None
@@ -135,7 +162,7 @@ def tick(quote, candidates):
                 or paper.risk_fraction({**current,"equity":risk_equity},{})<=0
                 or current["unknown_today"]>=recovery.MAX_UNKNOWN_DAY)
     if candidates and not current["active"] and not row["paused"] and not primary["paused"] and not risk_block:
-        candidate=select(candidates,learned)
+        candidate=select(candidates, learned, feed.parse(quote["timestamp"]) if paper.quote_valid(quote, now) else now)
     # Database reads can outlast a quote or a stream reconnect.
     now = feed.now()
     path_failure = None
@@ -159,7 +186,7 @@ def tick(quote, candidates):
         # Fit on the exact new outcome and previous journal before atomic commit.
         # The snapshot and outcome become durable together, or neither does.
         rows=[{"event_id":eid,"event_at":feed.iso(now),"kind":kind,"payload":payload},*outcome_rows(db,key,now)]
-        state["practice_feedback"]=feedback.fit(rows,now,context_fn=context_key)
+        state["practice_feedback"]=fit_practice(rows, now)
     decisions=[]
     for p in candidates:
         if primary["paused"]:reason="primary_paused"
