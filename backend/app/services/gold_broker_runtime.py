@@ -41,7 +41,8 @@ def failure_code(exc):
             return "session_unavailable"
         if code == "HistoryRetryPending":
             return "history_retry_pending"
-        if code == "HTTPStatus503":
+        if code in {"HTTPStatus503", "HistoryUnavailable503", "HistoryTimeout503",
+                    "HistoryUnreachable503", "HistoryBrokerUnreachable503"}:
             return "service_unavailable"
         if code in {"ReadTimeout", "ConnectTimeout", "ConnectError", "ReadError",
                     "RemoteProtocolError"} or code.startswith("HTTPStatus5"):
