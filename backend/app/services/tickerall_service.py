@@ -27,7 +27,7 @@ def read_retry_remaining():
     return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"operator_guidance":"Verify investor-only API key access and exact demo login/server in Render; reconnect the same demo in TickerAll if authorization is rejected." if RECOVERY.get("state")=="operator_action_required" else None,"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
+    return {"history_retry_after_seconds":history_remaining(),"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"operator_guidance":"Verify investor-only API key access and exact demo login/server in Render; reconnect the same demo in TickerAll if authorization is rejected." if RECOVERY.get("state")=="operator_action_required" else None,"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
@@ -52,21 +52,63 @@ def symbols():
     return vals
 def dataset():return sha256(("tickerall:mt5:"+get_settings().tickerall_account_id).encode()).hexdigest()
 def path(suffix):return "/v1/accounts/"+get_settings().tickerall_account_id+"/"+suffix
+# Candle history has a separate upstream connection. Its backoff must
+# neither block live quotes nor trigger a demo-account reconnect.
+HISTORY_UNTIL = 0.0
+
+
+def history_wait(response):
+    from email.utils import parsedate_to_datetime
+    from math import ceil
+    raw = getattr(response, "headers", {}).get("Retry-After", "")
+    try:
+        seconds = int(raw)
+    except (ValueError, TypeError):
+        try:
+            seconds = ceil((parsedate_to_datetime(raw) - now()).total_seconds())
+        except (TypeError, ValueError, OverflowError, AttributeError):
+            seconds = 5
+    return max(5, min(86400, seconds))
+
+
+def history_remaining():
+    from math import ceil
+    return max(0, ceil(HISTORY_UNTIL - time.monotonic()))
+
+
 async def get(path,params=None):
+    global HISTORY_UNTIL
+    history = path.endswith("/candles")
     if not configured():raise FeedError("ConfigurationRequired")
     if read_retry_remaining():raise FeedError("ProviderRateCooldown")
     try:
+        if history and history_remaining():
+            raise FeedError("HistoryRetryPending")
         # One bounded retry on transient transport/5xx, never quota/auth errors.
         # Fresh connection on retry; no alternative instrument substitution.
         for attempt in range(2):
             try:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(30,connect=8),follow_redirects=False) as client:
+                # A cold MT5 history connection can take up to 110s. Keep
+                # the second read short and within the backfill lease.
+                timeout = 115 if history and not attempt else 30
+                async with httpx.AsyncClient(timeout=httpx.Timeout(timeout,connect=8),follow_redirects=False) as client:
                     r=await client.get(BASE+path,params=params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
                 if r.status_code==429:
                     GET_COOLDOWN["until"]=max(GET_COOLDOWN["until"],time.monotonic()+retry_after(r))
                     raise FeedError("HTTPStatus429")
                 if r.status_code==409:
                     ROSTER_CACHE.update(account=None,checked=-1e9)
+                if history and r.status_code == 503:
+                    wait = history_wait(r)
+                    HISTORY_UNTIL = max(HISTORY_UNTIL, time.monotonic() + wait)
+                    if attempt or wait > 12:
+                        raise FeedError("HTTPStatus503")
+                    await asyncio.sleep(wait)
+                    if history_remaining():
+                        raise FeedError("HistoryRetryPending")
+                    if read_retry_remaining():
+                        raise FeedError("ProviderRateCooldown")
+                    continue
                 if r.status_code>=500 and attempt==0:
                     await asyncio.sleep(1);continue
                 if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))

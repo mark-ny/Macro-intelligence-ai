@@ -39,6 +39,10 @@ def failure_code(exc):
         if code in {"BrokerMarketClosed", "BrokerSessionCold", "BrokerReconnectCooldown",
                     "BrokerReconnectNotConfirmed", "HTTPStatus409"}:
             return "session_unavailable"
+        if code == "HistoryRetryPending":
+            return "history_retry_pending"
+        if code == "HTTPStatus503":
+            return "service_unavailable"
         if code in {"ReadTimeout", "ConnectTimeout", "ConnectError", "ReadError",
                     "RemoteProtocolError"} or code.startswith("HTTPStatus5"):
             return "transport_error"
@@ -85,7 +89,7 @@ async def refresh_prices(full=True, recovering=False):
                 break
             except feed.FeedError as exc:
                 reason = failure_code(exc)
-                if (attempt or reason not in {"partial_history", "late_candle", "transport_error"}
+                if (attempt or feed.history_remaining() > 12 or reason not in {"partial_history", "late_candle", "transport_error", "service_unavailable"}
                         or feed.read_retry_remaining() or feed.retry_remaining()):
                     raise RefreshFailure(frame, reason) from None
                 # Allow the just-closed candle to be published. Release the feed lock.
