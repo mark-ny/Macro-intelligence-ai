@@ -76,9 +76,39 @@ def history_remaining():
     return max(0, ceil(HISTORY_UNTIL - time.monotonic()))
 
 
+def lookback_retry(params, at):
+    """Use the same account's relative-hours mode only for near-live windows."""
+    from math import ceil
+    if not params or set(params) != {"symbol", "timeframe", "from", "to"}:
+        return None
+    start, end = parse(params["from"]), parse(params["to"])
+    if params["timeframe"] not in ("M1", "M5", "M15", "M30", "H1", "H4"):
+        return None
+    if not (start < end and timedelta(0) <= at - end < timedelta(minutes=4)
+            and end - start <= timedelta(days=3)):
+        return None
+    # Round outward so a slow response cannot omit the first requested open.
+    hours = ceil((at - start).total_seconds() / 3600) + 1
+    return {"symbol": params["symbol"], "timeframe": params["timeframe"], "hours": hours}
+
+
+def history_failure(response):
+    # Include only known provider identifiers. Never echo messages or URLs.
+    try:
+        code = response.json().get("error")
+    except (ValueError, AttributeError):
+        code = None
+    return {"HISTORY_UNAVAILABLE": "HistoryUnavailable503",
+            "EDGE_TIMEOUT": "HistoryTimeout503",
+            "EDGE_UNREACHABLE": "HistoryUnreachable503",
+            "BROKER_UNREACHABLE": "HistoryBrokerUnreachable503"}.get(
+                code if isinstance(code, str) else "", "HTTPStatus503")
+
+
 async def get(path,params=None):
     global HISTORY_UNTIL
     history = path.endswith("/candles")
+    retry_params = None
     if not configured():raise FeedError("ConfigurationRequired")
     if read_retry_remaining():raise FeedError("ProviderRateCooldown")
     try:
@@ -92,7 +122,7 @@ async def get(path,params=None):
                 # the second read short and within the backfill lease.
                 timeout = 115 if history and not attempt else 30
                 async with httpx.AsyncClient(timeout=httpx.Timeout(timeout,connect=8),follow_redirects=False) as client:
-                    r=await client.get(BASE+path,params=params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
+                    r=await client.get(BASE+path,params=retry_params or params,headers={"Authorization":"Bearer "+get_settings().tickerall_api_key})
                 if r.status_code==429:
                     GET_COOLDOWN["until"]=max(GET_COOLDOWN["until"],time.monotonic()+retry_after(r))
                     raise FeedError("HTTPStatus429")
@@ -102,17 +132,21 @@ async def get(path,params=None):
                     wait = history_wait(r)
                     HISTORY_UNTIL = max(HISTORY_UNTIL, time.monotonic() + wait)
                     if attempt or wait > 12:
-                        raise FeedError("HTTPStatus503")
+                        raise FeedError(history_failure(r))
                     await asyncio.sleep(wait)
                     if history_remaining():
                         raise FeedError("HistoryRetryPending")
                     if read_retry_remaining():
                         raise FeedError("ProviderRateCooldown")
+                    retry_params = lookback_retry(params, now())
                     continue
                 if r.status_code>=500 and attempt==0:
                     await asyncio.sleep(1);continue
                 if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))
-                return r.json()
+                data = r.json()
+                if retry_params:
+                    return trim_lookback(data, params, retry_params, now())
+                return data
             except httpx.TransportError:
                 if attempt:raise
                 await asyncio.sleep(1)
@@ -305,6 +339,21 @@ def normalize(payload,symbol,frame,start,end,as_of):
     # Preserve broker-native UTC opens. Conservative coarse-bar close buffer.
     duration=FRAMES[frame]+(2*86400 if frame in ("D1","W1") else 0)
     return [b for t,b in sorted(found.items()) if t+timedelta(seconds=duration)<=as_of]
+def trim_lookback(data, params, retry, at):
+    """Validate the whole response before restricting it to the original window."""
+    start, end = parse(params["from"]), parse(params["to"])
+    frame = params["timeframe"]
+    lower = at - timedelta(hours=retry["hours"], seconds=FRAMES[frame]+60)
+    normalize(data, params["symbol"], frame, lower, at, at)
+    if data["truncated"] or data["coverage"] != "complete":
+        raise FeedError("HistoryLookbackIncomplete")
+    candles = [c for c in data["candles"] if start.timestamp() <= c["timestamp"] <= end.timestamp()]
+    # An empty alternate result cannot clear a failed absolute-range read.
+    if not any(c["timestamp"] + FRAMES[frame] <= at.timestamp() for c in candles):
+        raise FeedError("HistoryLookbackEmpty")
+    return {**data, "candles": candles, "count": len(candles)}
+
+
 async def request_window(symbol,frame,start,end):
     p=await get(path("candles"),{"symbol":symbol,"timeframe":frame,"from":iso(start),"to":iso(end)})
     rows=normalize(p,symbol,frame,start,end,now())

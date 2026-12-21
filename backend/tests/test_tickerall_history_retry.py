@@ -44,7 +44,7 @@ async def test_read_retries_same_window_after_provider_wait(history):
 async def test_persistent_history_failure_stays_failed_and_does_not_stop_quotes(history):
     _, get, sleep = history
     get.side_effect = [unavailable(), unavailable("45"), httpx.Response(200, json={"fresh": True})]
-    with pytest.raises(feed.FeedError, match="HTTPStatus503"):
+    with pytest.raises(feed.FeedError, match="HistoryUnavailable503"):
         await feed.get("/demo/candles")
     assert sleep.await_args_list == [call(5)]
     assert feed.history_remaining() == 45
@@ -57,7 +57,7 @@ async def test_persistent_history_failure_stays_failed_and_does_not_stop_quotes(
 async def test_long_backoff_returns_without_sleep_or_account_mutation(history):
     client, get, sleep = history
     get.return_value = unavailable("90")
-    with pytest.raises(feed.FeedError, match="HTTPStatus503"):
+    with pytest.raises(feed.FeedError, match="HistoryUnavailable503"):
         await feed.get("/demo/candles")
     assert get.await_count == 1 and feed.history_remaining() == 90
     sleep.assert_not_awaited()
@@ -80,3 +80,36 @@ def test_retry_date_and_invalid_header(monkeypatch):
     assert feed.history_wait(unavailable("invalid")) == 5
     assert runtime.failure_code(feed.FeedError("HTTPStatus503")) == "service_unavailable"
     assert runtime.failure_code(feed.FeedError("HistoryRetryPending")) == "history_retry_pending"
+
+
+AT = datetime(2026, 12, 21, 9, tzinfo=timezone.utc)
+PARAMS = {"symbol": "GOLD", "timeframe": "M5", "from": "2026-12-21T08:00:00Z",
+          "to": "2026-12-21T08:59:59Z"}
+
+
+def payload(minutes):
+    rows = [{"timestamp": int(AT.timestamp()) - i*60, "open": 100, "close": 101,
+             "high": 102, "low": 99} for i in minutes]
+    return {"symbol": "GOLD", "timeframe": "M5", "count": len(rows), "candles": rows,
+            "coverage": "complete", "truncated": False}
+
+
+async def test_lookback_limits_same_instrument_response_to_original_window(history, monkeypatch):
+    monkeypatch.setattr(feed, "now", lambda: AT)
+    _, get, _ = history
+    get.side_effect = [unavailable(), httpx.Response(200, json=payload([65, 60, 5, 0]))]
+    result = await feed.get("/demo/candles", PARAMS)
+    assert get.await_args_list[0].kwargs["params"] == PARAMS
+    assert get.await_args_list[1].kwargs["params"] == {"symbol": "GOLD", "timeframe": "M5", "hours": 2}
+    assert result == payload([60, 5])
+
+
+def test_reject_incomplete_empty_or_wrong_history():
+    retry = feed.lookback_retry(PARAMS, AT)
+    for bad in (payload([65]), payload([]), {**payload([5]), "symbol": "OTHER"},
+                {**payload([5]), "coverage": "partial"}, {**payload([5]), "truncated": True}):
+        with pytest.raises(feed.FeedError):
+            feed.trim_lookback(bad, PARAMS, retry, AT)
+    assert feed.lookback_retry({**PARAMS, "to": "2026-12-21T08:30:00Z"}, AT) is None
+    assert feed.lookback_retry({**PARAMS, "timeframe": "D1"}, AT) is None
+    assert feed.history_failure(httpx.Response(503, json={"error": "private"})) == "HTTPStatus503"
