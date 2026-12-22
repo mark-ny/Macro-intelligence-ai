@@ -95,7 +95,7 @@ jobs:
           if sys.argv[1] == "broker-data":
               recovery=data.get("recovery",{})
               import re
-              for key in ("state","last_error","retry_after_seconds","read_retry_after_seconds","failures","credential_configured","session_login_configured","enabled"):
+              for key in ("state","last_error","retry_after_seconds","read_retry_after_seconds","history_retry_after_seconds","history_last_error","failures","credential_configured","session_login_configured","enabled"):
                   value=recovery.get(key)
                   if isinstance(value,(int,bool)) or isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}",value):
                       print(f"broker_recovery_{key}: {value}")
