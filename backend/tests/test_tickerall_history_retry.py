@@ -13,6 +13,7 @@ def history(monkeypatch):
     clock = [100.]
     monkeypatch.setattr(feed, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(feed, "HISTORY_UNTIL", 0.)
+    monkeypatch.setattr(feed, "HISTORY_LAST_ERROR", None)
     monkeypatch.setattr(feed, "GET_COOLDOWN", {"until": 0.})
     monkeypatch.setattr(feed, "configured", lambda: True)
     monkeypatch.setattr(feed, "get_settings", lambda: SimpleNamespace(tickerall_api_key="test"))
@@ -113,3 +114,29 @@ def test_reject_incomplete_empty_or_wrong_history():
     assert feed.lookback_retry({**PARAMS, "to": "2026-12-21T08:30:00Z"}, AT) is None
     assert feed.lookback_retry({**PARAMS, "timeframe": "D1"}, AT) is None
     assert feed.history_failure(httpx.Response(503, json={"error": "private"})) == "HTTPStatus503"
+
+async def test_busy_history_reason_survives_cooldown_and_quotes(history):
+    _, get, sleep = history
+    get.side_effect = [
+        httpx.Response(503, headers={"Retry-After":"30"}, json={"error":"HISTORY_BUSY"}),
+        httpx.Response(200, json={"fresh":True}),
+    ]
+    with pytest.raises(feed.FeedError, match="HistoryBusy503"):
+        await feed.get("/demo/candles")
+    with pytest.raises(feed.FeedError, match="HistoryRetryPending"):
+        await feed.get("/demo/candles")
+    assert feed.HISTORY_LAST_ERROR == "HistoryBusy503"
+    assert await feed.get("/demo/quote") == {"fresh":True}
+    assert feed.HISTORY_LAST_ERROR == "HistoryBusy503"
+    assert get.await_count == 2
+    sleep.assert_not_awaited()
+
+
+async def test_gateway_timeout_obeys_history_retry_after(history):
+    _, get, sleep = history
+    get.return_value = httpx.Response(504, headers={"Retry-After":"25"})
+    with pytest.raises(feed.FeedError, match="HistoryTimeout504"):
+        await feed.get("/demo/candles")
+    assert feed.HISTORY_LAST_ERROR == "HistoryTimeout504"
+    assert feed.history_remaining() == 25
+    sleep.assert_not_awaited()

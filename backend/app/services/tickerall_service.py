@@ -27,7 +27,7 @@ def read_retry_remaining():
     return max(0,ceil(GET_COOLDOWN["until"]-time.monotonic()))
 def recovery_status():
     s=get_settings()
-    return {"history_retry_after_seconds":history_remaining(),"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"operator_guidance":"Verify investor-only API key access and exact demo login/server in Render; reconnect the same demo in TickerAll if authorization is rejected." if RECOVERY.get("state")=="operator_action_required" else None,"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
+    return {"history_retry_after_seconds":history_remaining(),"history_last_error":HISTORY_LAST_ERROR,"enabled":getattr(s,"tickerall_auto_reconnect_enabled",False),"credential_configured":bool(getattr(s,"tickerall_demo_investor_password","")),"operator_guidance":"Verify investor-only API key access and exact demo login/server in Render; reconnect the same demo in TickerAll if authorization is rejected." if RECOVERY.get("state")=="operator_action_required" else None,"durable_recovery_enabled":bool(getattr(s,"tickerall_durable_recovery_enabled",False)),"session_login_configured":bool(getattr(s,"tickerall_demo_login","") and getattr(s,"tickerall_demo_server","")),"state":RECOVERY["state"],"retry_after_seconds":retry_remaining(),"last_error":RECOVERY.get("last_error"),"last_attempt_at":RECOVERY.get("last_attempt_at"),"last_connected_at":RECOVERY.get("last_connected_at"),"failures":RECOVERY["failures"],"read_retry_after_seconds":read_retry_remaining()}
 def retry_remaining():
     from math import ceil
     return max(0,ceil(RECOVERY["next_attempt"]-time.monotonic()))
@@ -55,6 +55,7 @@ def path(suffix):return "/v1/accounts/"+get_settings().tickerall_account_id+"/"+
 # Candle history has a separate upstream connection. Its backoff must
 # neither block live quotes nor trigger a demo-account reconnect.
 HISTORY_UNTIL = 0.0
+HISTORY_LAST_ERROR = None
 
 
 def history_wait(response):
@@ -99,6 +100,7 @@ def history_failure(response):
     except (ValueError, AttributeError):
         code = None
     return {"HISTORY_UNAVAILABLE": "HistoryUnavailable503",
+            "HISTORY_BUSY": "HistoryBusy503",
             "EDGE_TIMEOUT": "HistoryTimeout503",
             "EDGE_UNREACHABLE": "HistoryUnreachable503",
             "BROKER_UNREACHABLE": "HistoryBrokerUnreachable503"}.get(
@@ -106,7 +108,7 @@ def history_failure(response):
 
 
 async def get(path,params=None):
-    global HISTORY_UNTIL
+    global HISTORY_UNTIL, HISTORY_LAST_ERROR
     history = path.endswith("/candles")
     retry_params = None
     if not configured():raise FeedError("ConfigurationRequired")
@@ -128,11 +130,12 @@ async def get(path,params=None):
                     raise FeedError("HTTPStatus429")
                 if r.status_code==409:
                     ROSTER_CACHE.update(account=None,checked=-1e9)
-                if history and r.status_code == 503:
+                if history and r.status_code in (503, 504):
+                    HISTORY_LAST_ERROR = history_failure(r) if r.status_code == 503 else "HistoryTimeout504"
                     wait = history_wait(r)
                     HISTORY_UNTIL = max(HISTORY_UNTIL, time.monotonic() + wait)
                     if attempt or wait > 12:
-                        raise FeedError(history_failure(r))
+                        raise FeedError(HISTORY_LAST_ERROR)
                     await asyncio.sleep(wait)
                     if history_remaining():
                         raise FeedError("HistoryRetryPending")
@@ -145,7 +148,9 @@ async def get(path,params=None):
                 if r.status_code!=200:raise FeedError("HTTPStatus"+str(r.status_code))
                 data = r.json()
                 if retry_params:
-                    return trim_lookback(data, params, retry_params, now())
+                    data = trim_lookback(data, params, retry_params, now())
+                if history:
+                    HISTORY_LAST_ERROR = None
                 return data
             except httpx.TransportError:
                 if attempt:raise
@@ -425,6 +430,35 @@ async def recent(symbol,frame):
         bars,report=await request_window(symbol,frame,end-timedelta(days=days),end)
         await asyncio.to_thread(store,symbol,frame,bars)
         return {"state":"partial" if report["truncated"] or report["coverage"]!="complete" else "updated",**report}
+async def recover_recent_tail(symbol,frame,hours=2):
+    """Restore the near-live edge first; historical holes remain candidates for repair."""
+    if frame not in FRAMES:raise FeedError("InvalidTimeframe")
+    async with LOCK:
+        await verify_symbol(symbol)
+        end=now()
+        rows,report=await request_window(symbol,frame,end-timedelta(hours=hours),end)
+        if rows:
+            await asyncio.to_thread(store,symbol,frame,rows)
+        errors={}
+        if report["truncated"] or report["coverage"]!="complete":
+            errors["tickerall"]="HistoryTailPartial"
+        elif not rows:
+            errors["tickerall"]="HistoryTailEmpty"
+        elif end-parse(rows[-1]["bar_start"])>=timedelta(seconds=2*FRAMES[frame]):
+            errors["tickerall"]="HistoryTailStale"
+        return {**report,"state":"tail_pending" if errors else "tail_updated","asset_errors":errors}
+
+
+def overdue_gold_tail(symbol, at):
+    # Only prioritize the Gold chart during active weekday core hours. This
+    # is a fetch priority, not a declaration of broker sessions or completeness.
+    if symbol!=getattr(get_settings(),"tickerall_gold_symbol","").strip() or at.weekday()>=5 or not 2<=at.hour<20:
+        return False
+    db=get_supabase()
+    data=filt(db.table("broker_candles").select("bar_start"),symbol,"M5").order("bar_start",desc=True).limit(1).execute().data
+    return not data or at-parse(data[0]["bar_start"])>timedelta(hours=2)
+
+
 def history(symbol,frame):
     if not configured() or symbol not in symbols() or frame not in FRAMES:raise FeedError("ConfigurationRequired")
     rows=filt(get_supabase().table("broker_candles").select("bar_start,open,high,low,close,tick_volume,spread"),symbol,frame).order("bar_start",desc=True).limit(600).execute().data
@@ -549,7 +583,7 @@ def maintenance_plan(slot):
     frame=REPAIR_ORDER[(slot//2)%len(REPAIR_ORDER)]
     return ("recent" if slot%2==0 else "repair"),frame
 
-async def repair_recent_gap(symbol,frame,slot=None):
+async def repair_recent_gap(symbol,frame,slot=None,*,newest=False):
     if frame not in FRAMES:raise FeedError("InvalidRepairTimeframe")
     async with LOCK:
         await verify_symbol(symbol)
@@ -562,8 +596,12 @@ async def repair_recent_gap(symbol,frame,slot=None):
         if not gaps:return {"state":"no_candidate_gap","calendar_mode":mode,"asset_errors":{}}
         # Rotate candidates; never endlessly retry the first normal closure.
         index=(int(now().timestamp())//900 if slot is None else slot)%len(gaps)
-        start,end=gaps[index]
+        start,end=gaps[-1] if newest else gaps[index]
         delta=timedelta(seconds=FRAMES[frame])
+        if newest and frame=="M5":
+            # Prioritize the native bars immediately preceding the recovered
+            # live edge, while keeping the emergency request near three hours.
+            start=max(start,end-timedelta(hours=3)+delta)
         intraday=frame not in ("D1","W1","MN1")
         # Include native neighboring opens for short windows without exceeding
         # the existing provider maximum window on long gaps.
@@ -605,6 +643,11 @@ async def scheduled():
     # the eight-slot plan per instrument, never double the candle-window budget.
     symbol=syms[slot%len(syms)];slot//=len(syms)
     try:
+        wait=history_remaining()
+        if 0<wait<=12:
+            # Let short in-process history cooldowns expire instead of failing
+            # the hourly refresh before its first broker candle request.
+            await asyncio.sleep(wait)
         counts=await asyncio.to_thread(learning_counts,symbol)
         states={j["timeframe"]:j["status"] for j in await asyncio.to_thread(jobs) if j["symbol"]==symbol}
         operation,frame=scheduled_plan(slot,counts,states)
@@ -613,13 +656,18 @@ async def scheduled():
         # First successful recovery refreshes current M15 before resuming rotation.
         if RECOVERY.get("state") in ("retry_wait","operator_action_required","credential_or_opt_in_required","reconnecting"):
             operation,frame="recent","M15"
-        if operation=="recent":result=await recent(symbol,frame)
+        tail_recovery=(slot%2==0 and RECOVERY.get("state") not in ("retry_wait","operator_action_required","credential_or_opt_in_required","reconnecting")
+                       and await asyncio.to_thread(overdue_gold_tail,symbol,now()))
+        if tail_recovery:
+            operation,frame="recover_tail","M5"
+            result=await recover_recent_tail(symbol,frame)
+        elif operation=="recent":result=await recent(symbol,frame)
         elif operation=="repair":result=await repair_recent_gap(symbol,frame,slot//8)
         else:result=await backfill(symbol,frame)
         # Bootstrap missing native training frames in additional bounded windows.
         # Stop on a provider error and respect persisted backfill cursors/floors.
         bootstrap=[]
-        if len(syms)==1 and not result.get("asset_errors"):
+        if len(syms)==1 and not tail_recovery and not result.get("asset_errors"):
             missing=sorted((f for f in LEARNING_FRAMES if counts.get(f,0)<LEARNING_TARGETS[f] and states.get(f) not in ("floor","complete") and f!=frame),key=lambda f:counts.get(f,0)/LEARNING_TARGETS[f])
             for f in missing[:2]:
                 extra=await backfill(symbol,f)
@@ -632,11 +680,12 @@ async def scheduled():
             mop,mframe=maintenance_plan(slot)
             # Reserve alternating slots for the weakest specialist coverage.
             # Retain the ordinary all-frame rotation on the other slots.
-            if slot%4==1:mop,mframe="repair","M5"
+            if tail_recovery:mop,mframe="repair","M5"
+            elif slot%4==1:mop,mframe="repair","M5"
             elif slot%4==3:mop,mframe="recent","M30"
             if (mop,mframe)!=(operation,frame):
                 try:
-                    extra=await (recent(symbol,mframe) if mop=="recent" else repair_recent_gap(symbol,mframe,slot//18))
+                    extra=await (recent(symbol,mframe) if mop=="recent" else repair_recent_gap(symbol,mframe,slot//18,newest=tail_recovery))
                     maintenance={"operation":mop,"timeframe":mframe,**extra}
                 except FeedError as exc:
                     maintenance={"operation":mop,"timeframe":mframe,"state":"blocked","asset_errors":{"tickerall":str(exc)}}

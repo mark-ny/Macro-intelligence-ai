@@ -93,3 +93,62 @@ def test_live_sync_catches_up_after_outage(monkeypatch):
     monkeypatch.setattr(f,"recent",recent)
     assert asyncio.run(live.gold_sync("M1"))["count"]==200
     recent.assert_awaited_once_with("GOLDm","M1")
+
+@pytest.mark.asyncio
+async def test_emergency_recovery_stores_only_native_bars_and_reports_stale(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from app.services import tickerall_service as f
+    end=T+timedelta(hours=12)
+    monkeypatch.setattr(f,"now",lambda:end)
+    monkeypatch.setattr(f,"verify_symbol",AsyncMock())
+    native=[{"bar_start":(end-timedelta(minutes=5)).isoformat(),"open":100,"close":101}]
+    report={"coverage":"complete","truncated":False,"count":1}
+    request=AsyncMock(return_value=(native,report))
+    monkeypatch.setattr(f,"request_window",request)
+    store=Mock()
+    monkeypatch.setattr(f,"store",store)
+    result=await f.recover_recent_tail("GOLDm","M5")
+    request.assert_awaited_once_with("GOLDm","M5",end-timedelta(hours=2),end)
+    store.assert_called_once_with("GOLDm","M5",native)
+    assert result["state"]=="tail_updated" and not result["asset_errors"]
+    request.return_value=([],{**report,"count":0})
+    store.reset_mock()
+    assert (await f.recover_recent_tail("GOLDm","M5"))["asset_errors"]=={"tickerall":"HistoryTailEmpty"}
+    store.assert_not_called()
+    request.return_value=([{"bar_start":(end-timedelta(minutes=30)).isoformat()}],report)
+    assert (await f.recover_recent_tail("GOLDm","M5"))["asset_errors"]=={"tickerall":"HistoryTailStale"}
+
+
+@pytest.mark.asyncio
+async def test_schedule_restores_m5_tail_then_repairs_nearest_gap(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from app.services import tickerall_service as f
+    monkeypatch.setattr(f,"configured",lambda:True)
+    monkeypatch.setattr(f,"get_settings",lambda:SimpleNamespace(tickerall_history_enabled=True))
+    monkeypatch.setattr(f,"symbols",lambda:["GOLDm"])
+    monkeypatch.setattr(f,"now",lambda:T+timedelta(hours=12))
+    monkeypatch.setattr(f,"history_remaining",lambda:0)
+    monkeypatch.setattr(f,"recovery_status",lambda:{"state":"connected"})
+    monkeypatch.setattr(f,"RECOVERY",{"state":"connected"})
+    monkeypatch.setattr(f,"learning_counts",lambda _:{"M15":0,"H1":0,"H4":0})
+    monkeypatch.setattr(f,"jobs",lambda:[])
+    monkeypatch.setattr(f,"overdue_gold_tail",lambda *_:True)
+    monkeypatch.setattr(f,"prioritize_recent",lambda *args:("recent","H4"))
+    tail=AsyncMock(return_value={"state":"tail_updated","asset_errors":{}})
+    repair=AsyncMock(return_value={"state":"unresolved","asset_errors":{}})
+    backfill=AsyncMock()
+    monkeypatch.setattr(f,"recover_recent_tail",tail)
+    monkeypatch.setattr(f,"repair_recent_gap",repair)
+    monkeypatch.setattr(f,"backfill",backfill)
+    out=await f.scheduled()
+    assert out["operation"]=="recover_tail" and out["timeframe"]=="M5"
+    tail.assert_awaited_once_with("GOLDm","M5")
+    assert repair.await_args.args[:2]==("GOLDm","M5")
+    assert repair.await_args.kwargs=={"newest":True}
+    backfill.assert_not_called()
+    tail.return_value={"state":"tail_pending","asset_errors":{"tickerall":"HistoryTailEmpty"}}
+    repair.reset_mock()
+    out=await f.scheduled()
+    assert out["asset_errors"]=={"tickerall":"HistoryTailEmpty"}
+    repair.assert_not_called()
