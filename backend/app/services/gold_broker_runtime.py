@@ -269,7 +269,11 @@ async def incremental_loop():
         await exploratory.refresh()
         await asyncio.sleep(900)
 def start():
-    if enabled() and not TASKS:TASKS.extend([asyncio.create_task(market_loop()),asyncio.create_task(paper_loop()),asyncio.create_task(practice_loop()),asyncio.create_task(incremental_loop())])
+    if enabled() and not TASKS:
+        from app.services import gold_continuity
+        for worker in (market_loop, paper_loop, practice_loop, incremental_loop,
+                       gold_continuity.loop, gold_continuity.repair_loop):
+            TASKS.append(asyncio.create_task(worker()))
 async def stop():
     for t in TASKS:t.cancel()
     if TASKS:await asyncio.gather(*TASKS,return_exceptions=True)
