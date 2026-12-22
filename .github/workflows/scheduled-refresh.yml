@@ -55,11 +55,15 @@ jobs:
           import json
           import sys
 
+          deferred_history = None
           def failed(value):
               if isinstance(value, dict):
                   if value.get("success") is False:
                       return True
                   for key, item in value.items():
+                      if deferred_history and key == "asset_errors" and item in (
+                              {"tickerall":deferred_history},{"tickerall":"HistoryRetryPending"}):
+                          continue
                       if (key == "error" or key == "errors" or key.endswith("_errors")) and item:
                           return True
                       if failed(item):
@@ -99,6 +103,25 @@ jobs:
                   value=recovery.get(key)
                   if isinstance(value,(int,bool)) or isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_]{1,80}",value):
                       print(f"broker_recovery_{key}: {value}")
+              # The backend has already logged the underlying provider failure.
+              # Isolate only known candle outages with verified alternative research.
+              fallback = data.get("research_fallback") or {}
+              issue = fallback.get("history_issue")
+              source = fallback.get("source")
+              if (fallback.get("state") == "degraded" and recovery.get("state") == "connected"
+                      and source in ("sampled_bid", "twelve_data")
+                      and issue in ("HistoryUnavailable503","HistoryBusy503","HistoryTimeout503",
+                                    "HistoryTimeout504","HistoryUnreachable503","HistoryBrokerUnreachable503")
+                      and fallback.get("real_orders") is False and fallback.get("automatic_promotion") is False):
+                  from datetime import datetime, timezone, timedelta
+                  age = datetime.now(timezone.utc) - datetime.fromisoformat(fallback["last_m15"])
+                  if not timedelta(minutes=15) <= age <= timedelta(minutes=46):
+                      sys.exit("Stale backup history")
+                  deferred_history = issue
+                  print(f"::warning::Native Gold history deferred ({issue}). Separate M15 research from {source}.")
+                  import os
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                      print(f"**Gold history degraded** — {issue}. Using {source} for research only. Native recovery remains pending.", file=summary)
               if recovery.get("state")=="operator_action_required":
                   print("::error::TickerAll broker session requires operator action; other refresh modules will continue. Check admin diagnostics and exact demo credentials.")
           if sys.argv[1] == "telegram/assistant-connection":

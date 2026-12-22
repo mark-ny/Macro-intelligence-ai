@@ -14,7 +14,8 @@ type Stream={state:string;diagnostic:string|null;quotes:Record<string,Quote>;for
 type Job={symbol:string;timeframe:string;status:string;target_start:string;cursor_at:string;last_result:Record<string,unknown>};
 type Status={session_evidence?:Record<string,{observed_state:string;conflict:boolean}>;rest_references?:Record<string,{state:string;bid:number|null;ask:number|null;received_at:string;fresh:false}|null>;recovery?:{state:string;last_error?:string|null;retry_after_seconds:number;read_retry_after_seconds?:number;credential_configured:boolean;session_login_configured?:boolean;enabled:boolean;last_connected_at?:string|null};session_calendars?:Record<string,{state:string;mode:string;next_open?:string|null}>;continuity?:Record<string,{live_failover:string;last_completed_reference?:{close:number;completed_at:string;age_seconds:number}|null}>;configured:boolean;enabled:boolean;stream_enabled:boolean;history_enabled:boolean;symbols:string[];stream:Stream;jobs:Job[]};
 type Quality={provider:string;symbol:string;timeframe:string;valid_completed_bars:number;invalid_bars:number;duplicate_timestamps:number;age_seconds:number|null;confirmed_session_gaps:number;unclassified_gaps:number;calendar_state:string};
-type History={symbol:string;timeframe:string;bars:IctWorkspace["bars"];job:Job|null;integrity?:{possible_gap_windows:number;latest_completed_open:string|null;basis:string;scope:string;synthetic:false}};
+type Source="broker"|"sampled_bid"|"twelve_data";
+type History={research_bars?:Partial<Record<Source,IctWorkspace["bars"]>>;symbol:string;timeframe:string;bars:IctWorkspace["bars"];job:Job|null;integrity?:{possible_gap_windows:number;latest_completed_open:string|null;basis:string;scope:string;synthetic:false}};
 type Overlays=Pick<IctWorkspace,"zones"|"targets"|"structure">;
 type RadarOverlay={current:{symbol?:string;as_of?:string;overlays?:Overlays}};
 type Discovery={account:{demo:boolean;broker:string;hot:boolean};symbols:string[];missing_symbols:string[]};
@@ -26,6 +27,7 @@ async function request(path:string,method="GET",signal?:AbortSignal){
  return response;
 }
 export default function BrokerTerminal(){
+ const [source,setSource]=useState<Source>("broker");
  const [status,setStatus]=useState<Status|null>(null),[stream,setStream]=useState<Stream|null>(null);
  const [symbol,setSymbol]=useState(""),[frame,setFrame]=useState<Frame>("M15"),[history,setHistory]=useState<History|null>(null);
  const [discovery,setDiscovery]=useState<Discovery|null>(null),[search,setSearch]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
@@ -111,8 +113,11 @@ export default function BrokerTerminal(){
  const quote=!streamError&&stream?.state==="subscribed"?stream.quotes[symbol]:undefined;
  const rest=!quote?.fresh?status?.rest_references?.[symbol]:null;
  const session=status?.session_evidence?.[symbol];
- const chartOverlays=frame==="M15"&&overlay?.symbol===symbol?overlay.overlays:undefined;
- const chart:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">={asset:symbol,bars:current?.bars??[],zones:chartOverlays?.zones??[],targets:chartOverlays?.targets??[],structure:chartOverlays?.structure??[]};
+ const activeSource=source!=="broker"&&current?.research_bars?.[source]!==undefined?source:"broker";
+ const native=activeSource==="broker";
+ const displayed=(native?current?.bars:current?.research_bars?.[activeSource])??[];
+ const chartOverlays=native&&frame==="M15"&&overlay?.symbol===symbol?overlay.overlays:undefined;
+ const chart:Pick<IctWorkspace,"asset"|"bars"|"zones"|"targets"|"structure">={asset:native?symbol:symbol+"-"+activeSource,bars:displayed,zones:chartOverlays?.zones??[],targets:chartOverlays?.targets??[],structure:chartOverlays?.structure??[]};
  const fmt=(v:number|undefined)=>v===undefined?"—":v.toLocaleString(undefined,{maximumFractionDigits:8});
  const btn="rounded border border-border bg-bg px-3 py-2 text-xs hover:border-gold disabled:opacity-40";
  return <div className="space-y-4">
@@ -123,10 +128,19 @@ export default function BrokerTerminal(){
  </section>
  <section className="rounded-xl border border-border bg-panel p-4"><div className="flex flex-wrap items-center gap-2"><select aria-label="Broker instrument" value={symbol} disabled={busy} onChange={e=>setSymbol(e.target.value)} className={btn}><option value="">Select configured symbol</option>{status?.symbols.map(s=><option key={s} value={s}>{s}</option>)}</select>{frames.map(f=><button key={f} className={btn+(frame===f?" text-gold border-gold":"")} disabled={busy} onClick={()=>setFrame(f)}>{f}</button>)}</div>
  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{[["Bid",fmt(quote?.bid)],["Ask",fmt(quote?.ask)],["Spread (price units)",fmt(quote?.spread)],["Stream",streamError?"Reconnecting":quote?.fresh?"Fresh quote":stream?.state??"Unavailable"]].map(([label,value])=><div key={label} className="rounded border border-border bg-bg p-3"><p className="text-xs text-muted">{label}</p><p className="mt-1 font-mono text-sm">{value}</p></div>)}</div><p className="mt-2 text-xs text-muted">Quote time: {quote?.timestamp??"—"} · {quote&&!quote.fresh?"Stale; not executable":stream?.diagnostic??"Bid/ask observations, not orders."}</p>
- {session&&<p className="mt-2 text-xs text-muted">Observed session evidence: {session.observed_state}{session.conflict?" · Schedule conflicts with observed broker tick; review required":""}. Future sessions are not inferred.</p>}{rest&&<div className="mt-2 rounded border border-border p-3 text-xs"><p>Same-account REST backup · {rest.state}</p><p>Bid {fmt(rest.bid??undefined)} · Ask {fmt(rest.ask??undefined)} · received {rest.received_at}</p><p className="text-muted">Provider tick time unavailable. Display only; no fresh quote, orders, alerts or training.</p></div>}<div className="mt-3"><PriceChart key={symbol+frame} data={chart} frame={frame} mt5 liveQuote={quote?.fresh?quote.bid:null} forming={quote?.fresh?stream?.forming?.[symbol]?.[frame]??null:null}/></div><p className="mt-2 text-xs text-muted">M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid ticks form a provisional candle automatically. Completed broker candles replace it; provisional candles are never stored or trained on. The viewed timeframe syncs automatically. Daily and longer candles have a conservative completion buffer.</p>
- {current?.integrity&&<p className="mt-2 text-xs text-muted">Data integrity: {current.integrity.possible_gap_windows} possible recovery windows in displayed candles · latest native open {current.integrity.latest_completed_open??"unavailable"}. Market closures are not confirmed missing data. No synthetic candles.</p>}
+ {session&&<p className="mt-2 text-xs text-muted">Observed session evidence: {session.observed_state}{session.conflict?" · Schedule conflicts with observed broker tick; review required":""}. Future sessions are not inferred.</p>}{rest&&<div className="mt-2 rounded border border-border p-3 text-xs"><p>Same-account REST backup · {rest.state}</p><p>Bid {fmt(rest.bid??undefined)} · Ask {fmt(rest.ask??undefined)} · received {rest.received_at}</p><p className="text-muted">Provider tick time unavailable. Display only; no fresh quote, orders, alerts or training.</p></div>}{current?.research_bars&&<div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+ <label htmlFor="gold-source">Chart source</label>
+ <select id="gold-source" className={btn} value={activeSource} onChange={e=>setSource(e.target.value as Source)}>
+ <option value="broker">MT5 history</option>
+ {current.research_bars.sampled_bid&&<option value="sampled_bid">Sampled bid ticks</option>}
+ {current.research_bars.twelve_data&&<option value="twelve_data">Twelve Data · XAU/USD</option>}
+ </select>
+ <span className="text-muted">Last bar open · {displayed.length?new Date(displayed[displayed.length-1].datetime).toUTCString():"Awaiting complete bars"}</span>
+ {!native&&<span className="text-gold">Research only · Broker quotes and controls are separate.</span>}
+ </div>}<div className="mt-3"><PriceChart key={symbol+frame+activeSource} data={chart} frame={frame} mt5 liveQuote={native&&quote?.fresh?quote.bid:null} forming={native&&quote?.fresh?stream?.forming?.[symbol]?.[frame]??null:null}/></div><p className="mt-2 text-xs text-muted">{native?"M15 overlays represent heuristic structure and liquidity from completed broker candles. Live bid ticks form a provisional candle automatically. Completed broker candles replace it; provisional candles are never stored or trained on. The viewed timeframe syncs automatically. Daily and longer candles have a conservative completion buffer.":activeSource==="sampled_bid"?"Completed bid observations only. Intervals with tick gaps over 30 seconds are discarded.":"Independent 15-minute spot candles. Prices may differ from your broker."}</p>
+ {current?.integrity&&<p className="mt-2 text-xs text-muted">Native data integrity: {current.integrity.possible_gap_windows} possible recovery windows in displayed candles · latest native open {current.integrity.latest_completed_open??"unavailable"}. Market closures are not confirmed missing data. No synthetic candles.</p>}
   <div className="mt-3 flex flex-wrap gap-2"><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("recent")}>Sync recent candles</button><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("repair-gap")}>Repair missing candles</button><button className={btn} disabled={busy||!symbol||!status?.configured} onClick={()=>void action("backfill")}>Download next history window</button></div>
- <p className="mt-2 text-xs text-muted">{current?.bars.length??0} recent completed bars displayed · History cursor {current?.job?.cursor_at??"not started"} · {current?.job?.status??"pending setup"}</p></section>
+ <p className="mt-2 text-xs text-muted">{displayed.length} completed bars displayed · History cursor {current?.job?.cursor_at??"not started"} · {current?.job?.status??"pending setup"}</p></section>
  <BrokerResearchTools key={symbol} symbol={symbol}/>
  <section className="rounded-xl border border-border bg-panel p-4"><h2 className="font-semibold">Historical collection jobs</h2><p className="mt-1 text-xs text-muted">Scheduled backfills run without user interaction, are bounded and resumable; partial windows do not advance the cursor. Native Gold learning uses a separate research dataset in the Gold AI lab.</p>{status?.jobs.map(j=><div key={j.symbol+j.timeframe} className="mt-2 border-b border-border pb-2 text-xs"><span className="font-medium">{j.symbol} · {j.timeframe} · {j.status}</span><p className="text-muted">Cursor {j.cursor_at} · target {j.target_start}</p></div>)}</section>
  </div>

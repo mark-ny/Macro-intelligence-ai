@@ -33,8 +33,23 @@ async def discover():
 async def candles(symbol:str=Query(min_length=1,max_length=80),timeframe:Frame="M15"):
     from app.services import terminal_live_service as live
     if symbol==get_settings().tickerall_gold_symbol.strip():live.touch("gold",timeframe)
-    try:return await asyncio.to_thread(feed.history,symbol,timeframe)
-    except feed.FeedError as exc:raise HTTPException(409,str(exc)) from None
+    try:
+        result = await asyncio.to_thread(feed.history, symbol, timeframe)
+    except feed.FeedError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if symbol == get_settings().tickerall_gold_symbol.strip():
+        from app.services import gold_continuity as continuity
+        alternatives = {}
+        for source in ("sampled_bid", "twelve_data"):
+            try:
+                if source == "sampled_bid" and timeframe in continuity.ticks.FRAMES:
+                    alternatives[source] = await asyncio.to_thread(continuity.ticks.read, symbol, timeframe)
+                elif source == "twelve_data" and timeframe == "M15":
+                    alternatives[source] = await asyncio.to_thread(continuity.read, source)
+            except Exception:
+                alternatives[source] = []
+        result["research_bars"] = alternatives
+    return result
 
 @router.post("/admin/backfill",dependencies=[Depends(verify_admin)])
 async def backfill(symbol:str=Query(min_length=1,max_length=80),timeframe:Frame="M15"):
@@ -63,6 +78,16 @@ async def refresh():
         from app.services import provider_health_history as health
         try:await asyncio.to_thread(health.sample,"tickerall",result,feed.now())
         except Exception:result["health_history"]="persistence_unavailable"
+    # Record original provider health before considering a research fallback.
+    if result.get("asset_errors") and runtime.enabled() and feed.symbols() == [learning.symbol()]:
+        from app.services import gold_continuity as continuity
+        try:
+            sources = await continuity.refresh()
+            alternate = continuity.fallback(result, sources, feed.now())
+            if alternate:
+                result["research_fallback"] = alternate
+        except Exception as exc:
+            result["continuity_issue"] = type(exc).__name__
     recovery=result.get("recovery",{})
     if recovery.get("state")=="operator_action_required":
         # Durable daily dedup; never include credentials or raw upstream text.
@@ -100,7 +125,8 @@ from app.services import gold_broker_learning as learning,gold_broker_radar as r
 
 @router.get("/admin/learning",dependencies=[Depends(verify_admin)])
 async def learning_status():
-    return await asyncio.to_thread(learning.report)
+    from app.services import gold_continuity
+    return {**await asyncio.to_thread(learning.report), "continuity": gold_continuity.report()}
 
 @router.post("/learning/refresh",dependencies=[Depends(verify_refresh_token)])
 async def learning_refresh():
