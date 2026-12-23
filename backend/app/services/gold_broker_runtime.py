@@ -271,8 +271,9 @@ async def incremental_loop():
         await asyncio.sleep(900)
 def start():
     if enabled() and not TASKS:
-        from app.services import gold_continuity
-        for worker in (market_loop, paper_loop, practice_loop, incremental_loop,
+        from app.services import gold_continuity, gold_demo
+        execution = (gold_demo.loop,) if gold_demo.selected() else (paper_loop, practice_loop)
+        for worker in (market_loop, *execution, incremental_loop,
                        gold_continuity.loop, gold_continuity.repair_loop):
             TASKS.append(asyncio.create_task(worker()))
 async def stop():

@@ -154,8 +154,26 @@ class PaperControl(BaseModel):
     paused:bool
     expected_revision:int=Field(ge=0)
 
+@router.get("/admin/demo",dependencies=[Depends(verify_admin)])
+async def demo_status():
+    from app.services import gold_demo
+    return await asyncio.to_thread(gold_demo.report)
+
+
+@router.post("/admin/demo/control",dependencies=[Depends(verify_admin)])
+async def demo_control(payload: PaperControl):
+    from app.services import gold_demo
+    try:
+        return await gold_demo.control(payload.paused,payload.expected_revision)
+    except gold_demo.Blocked:
+        raise HTTPException(409,"Demo account or state changed. Refresh before continuing.") from None
+
+
 @router.post("/admin/paper/control",dependencies=[Depends(verify_admin)])
 async def paper_control(payload:PaperControl):
+    from app.services import gold_demo
+    if gold_demo.selected() and not payload.paused:
+        raise HTTPException(409,"Paper entries disabled in MT5 demo mode")
     if not payload.paused and not runtime.enabled():raise HTTPException(409,"Enable live research first")
     if not await asyncio.to_thread(paper.control,payload.paused,payload.expected_revision):raise HTTPException(409,"Paper state changed; reload")
     return await asyncio.to_thread(paper.report)
