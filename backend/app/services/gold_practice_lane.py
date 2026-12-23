@@ -20,12 +20,12 @@ def table(db, name, key):
     return db.table(name).select("*").eq("dataset", key["dataset"]).eq("symbol", key["symbol"])
 
 
-def load(db, key, create=False):
+def load(db, key, create=False, *, initial=paper.initial):
     rows = table(db, "broker_paper_state", key).limit(1).execute().data or []
     if rows or not create:
         return rows[0] if rows else None
     db.table("broker_paper_state").upsert(
-        {**key, "state": paper.initial(), "paused": False},
+        {**key, "state": initial(), "paused": False},
         on_conflict="dataset,symbol", ignore_duplicates=True).execute()
     rows = table(db, "broker_paper_state", key).limit(1).execute().data or []
     return rows[0] if rows else None
@@ -45,14 +45,14 @@ def outcome_rows(db, key, now):
     return rows
 
 
-def fit_practice(rows, now):
+def fit_practice(rows, now, *, version=VERSION):
     """Keep pooled exploration counts, but isolate entry-session performance."""
     from app.services.gold_session_specialists import session
     grouped = {}
     seen = set()
     for row in rows[:feedback.MAX_ROWS]:
         payload = row.get("payload") or {}
-        if payload.get("policy_id") != VERSION or not payload.get("id") or payload["id"] in seen:
+        if payload.get("policy_id") != version or not payload.get("id") or payload["id"] in seen:
             continue
         try:
             at = feed.parse(payload["opened_at"])

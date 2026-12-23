@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     marginpad_requests_per_minute: int = 12
     tickerall_enabled: bool = False
     tickerall_api_key: str = ""
+    # Empty selects the historical paper-only mode. A mismatch disables all entries.
+    tickerall_demo_dataset: str = ""
     tickerall_account_id: str = ""
     tickerall_auto_reconnect_enabled: bool = False
     tickerall_durable_recovery_enabled: bool = False
