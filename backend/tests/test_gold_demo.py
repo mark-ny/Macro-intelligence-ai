@@ -88,6 +88,18 @@ async def test_fail_closed(setup,monkeypatch,case):
     x.post.assert_not_awaited()
 
 
+def test_lot_precision_and_increment_are_checked_separately(setup):
+    spec=setup.spec
+    spec["volumeMin"]=0.010000000000000002
+    assert float(demo.contract(spec)[0])==0.01
+    spec["volumeStep"]=0.03
+    with pytest.raises(demo.Blocked,match="volume_step_mismatch"):
+        demo.contract(spec)
+    spec["volumeMin"]=0.1
+    with pytest.raises(demo.Blocked,match="minimum_lot_above_limit"):
+        demo.contract(spec)
+
+
 async def test_one_demo_ticket_and_confirmed_outcome_only(setup,monkeypatch):
     x=setup
     assert await demo.tick([])=="waiting_for_signal"

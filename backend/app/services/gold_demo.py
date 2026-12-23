@@ -100,10 +100,18 @@ def contract(spec):
     if (spec.get("name") != SYMBOL or spec.get("specSource") != "broker"
             or spec.get("profitCurrency") != "USD" or (spec.get("tickValueCurrency") or {}).get("code") != "USD"):
         raise Blocked("broker_specs_required")
-    volume = number(spec["volumeMin"])
-    step = number(spec["volumeStep"])
-    if volume > min(Decimal("0.01"), number(spec["volumeMax"])) or volume % step:
+    # MT5 volumes use up to eight decimals. Strip wire float noise before
+    # checking the increment. Never round up past the configured lot cap.
+    unit = Decimal("0.00000001")
+    volume = number(spec["volumeMin"]).quantize(unit)
+    step = number(spec["volumeStep"]).quantize(unit)
+    maximum = number(spec["volumeMax"]).quantize(unit)
+    if min(volume,step)<=0 or volume>maximum:
+        raise Blocked("invalid_volume_range")
+    if volume > Decimal("0.01"):
         raise Blocked("minimum_lot_above_limit")
+    if volume % step:
+        raise Blocked("volume_step_mismatch")
     point, tick = number(spec["point"]), number(spec["tickSize"])
     per_price = number(spec["tickValueAccount"])/point
     if abs(per_price / number(spec["contractSize"])-1) > Decimal("0.01"):
@@ -292,6 +300,8 @@ async def cycle(row, candidates):
         return await reconcile(row,raw)
     tradable(roster,raw)
     spec = (await feed.get(feed.path("symbols/XAUUSD/spec")))["spec"]
+    STATUS["lot_rules"] = {k:feed.finite(spec[k]) for k in
+                           ("volumeMin","volumeStep","volumeMax","contractSize") if k in spec}
     contract(spec)
     now = feed.now()
     budget(state,equity,now)
@@ -335,7 +345,8 @@ async def loop():
             try:
                 # Keep only decision codes in diagnostics. No credentials or broker data.
                 decisions = list(snapshot.get("practice_decisions",[]))
-                decisions.append(diagnostics.identify({}, "mt5_demo_"+state))
+                decisions.append({**diagnostics.identify({}, "mt5_demo_"+state),
+                                  "lot_rules":STATUS.get("lot_rules")})
                 await asyncio.to_thread(diagnostics.persist,decisions,feed.now())
             except Exception:
                 # The order ledger and pause controls are independent of reporting.
