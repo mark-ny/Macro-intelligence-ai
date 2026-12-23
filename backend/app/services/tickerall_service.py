@@ -363,7 +363,7 @@ async def request_window(symbol,frame,start,end):
     p=await get(path("candles"),{"symbol":symbol,"timeframe":frame,"from":iso(start),"to":iso(end)})
     rows=normalize(p,symbol,frame,start,end,now())
     reason=p.get("stopReason")
-    return rows,{"coverage":p["coverage"],"truncated":p["truncated"],"stop_reason":reason if reason in ("floor","deadline","unsupported","error") else "other","count":len(rows),"from":iso(start),"to":iso(end)}
+    return rows,{"coverage":p["coverage"],"truncated":p["truncated"],"stop_reason":reason if reason in ("floor","deadline","unsupported","error","noReply","undecodable") else "other","count":len(rows),"from":iso(start),"to":iso(end)}
 def preserve_spreads(rows,known):
     # A provider refresh without spread must not erase a previously observed
     # spread for exactly the same dataset, symbol, frame and candle timestamp.
@@ -405,7 +405,9 @@ async def backfill(symbol,frame):
         if not row:return {"state":"complete_or_busy"}
         end=parse(row["cursor_at"]);target=parse(row["target_start"]);days=WINDOW[frame]
         old=row.get("last_result") or {}
-        if (old.get("truncated") or old.get("coverage")=="partial") and old.get("stop_reason")!="floor":days=max(1/24,min(days,float(old.get("window_days",days))/2))
+        if old.get("retry_window_days"):
+            days=min(days,float(old["retry_window_days"]))
+        elif (old.get("truncated") or old.get("coverage")=="partial") and old.get("stop_reason")!="floor":days=max(1/24,min(days,float(old.get("window_days",days))/2))
         elif old.get("coverage")=="complete" and old.get("window_days"):
             days=min(days,max(1/24,float(old["window_days"])*1.5))
         start=max(target,end-timedelta(days=days))
@@ -420,7 +422,12 @@ async def backfill(symbol,frame):
             return {"state":status,**report}
         except Exception as exc:
             error=str(exc) if isinstance(exc,FeedError) else type(exc).__name__
-            await asyncio.to_thread(finish,row,{"status":"failed","last_result":{"error":error}})
+            # A failed request must not advance the cursor or reset a previously
+            # reduced window to the largest possible request on the next run.
+            if error in {"HistoryUnavailable503","HistoryTimeout503","HistoryTimeout504",
+                         "HTTPStatus503","ReadTimeout"} and frame in ("M1","M5","M15","M30","H1","H4"):
+                days=max(1/24,FRAMES[frame]/86400,days/2)
+            await asyncio.to_thread(finish,row,{"status":"failed","last_result":{"error":error,"retry_window_days":days}})
             return {"state":"failed","asset_errors":{"tickerall":error}}
 async def recent(symbol,frame):
     if frame not in FRAMES:raise FeedError("InvalidTimeframe")
@@ -444,7 +451,7 @@ async def recover_recent_tail(symbol,frame,hours=2):
             errors["tickerall"]="HistoryTailPartial"
         elif not rows:
             errors["tickerall"]="HistoryTailEmpty"
-        elif end-parse(rows[-1]["bar_start"])>=timedelta(seconds=2*FRAMES[frame]):
+        elif not FRAMES[frame] <= (now()-parse(rows[-1]["bar_start"])).total_seconds() < 2*FRAMES[frame]:
             errors["tickerall"]="HistoryTailStale"
         return {**report,"state":"tail_pending" if errors else "tail_updated","asset_errors":errors}
 

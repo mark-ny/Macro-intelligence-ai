@@ -2,7 +2,7 @@ name: Scheduled data refresh
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "8 * * * *"
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -48,9 +48,16 @@ jobs:
           if [ "${#REFRESH_TOKEN}" -lt 32 ]; then echo "::error::Configure REFRESH_TOKEN (at least 32 characters) in GitHub Actions secrets"; exit 1; fi
           refresh () {
             echo "Refreshing $1 ${2:-}"
-            curl --fail --silent --show-error --connect-timeout 30 --max-time 180 \
+            local budget=180
+            # Native history can wait on a live read, open a cold connection
+            # and retry after the broker's delay. Never replay a refresh POST.
+            if [ "$1" = broker-data ]; then budget=420; fi
+            curl --fail --silent --show-error --connect-timeout 30 --max-time "$budget" \
               -X POST "${BACKEND_URL%/}/api/$1/refresh${2:-}" \
-              -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json || return 1
+              -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json || {
+                echo "::warning::Refresh request failed for $1 (curl exit $?)"
+                return 1
+              }
             python - "$1" <<'PY'
           import json
           import sys
@@ -61,8 +68,9 @@ jobs:
                   if value.get("success") is False:
                       return True
                   for key, item in value.items():
-                      if deferred_history and key == "asset_errors" and item in (
-                              {"tickerall":deferred_history},{"tickerall":"HistoryRetryPending"}):
+                      if (deferred_history and key == "asset_errors" and item == data["asset_errors"]
+                              and (value is data or value is data.get("maintenance")
+                                   or any(value is child for child in data.get("bootstrap", [])))):
                           continue
                       if (key == "error" or key == "errors" or key.endswith("_errors")) and item:
                           return True
@@ -108,14 +116,20 @@ jobs:
               fallback = data.get("research_fallback") or {}
               issue = fallback.get("history_issue")
               source = fallback.get("source")
+              errors = data.get("asset_errors")
+              matched = errors == {"tickerall":issue} or (
+                  errors == {"tickerall":"HistoryRetryPending"} and recovery.get("history_last_error") == issue)
+              if data.get("health_history") == "persistence_unavailable":
+                  sys.exit("Broker health history could not be saved")
               if (fallback.get("state") == "degraded" and recovery.get("state") == "connected"
+                      and matched and not data.get("continuity_issue")
                       and source in ("sampled_bid", "twelve_data")
                       and issue in ("HistoryUnavailable503","HistoryBusy503","HistoryTimeout503",
                                     "HistoryTimeout504","HistoryUnreachable503","HistoryBrokerUnreachable503")
                       and fallback.get("real_orders") is False and fallback.get("automatic_promotion") is False):
                   from datetime import datetime, timezone, timedelta
                   age = datetime.now(timezone.utc) - datetime.fromisoformat(fallback["last_m15"])
-                  if not timedelta(minutes=15) <= age <= timedelta(minutes=46):
+                  if not timedelta(minutes=15) <= age <= timedelta(minutes=45):
                       sys.exit("Stale backup history")
                   deferred_history = issue
                   print(f"::warning::Native Gold history deferred ({issue}). Separate M15 research from {source}.")
@@ -123,7 +137,7 @@ jobs:
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                       print(f"**Gold history degraded** — {issue}. Using {source} for research only. Native recovery remains pending.", file=summary)
               if recovery.get("state")=="operator_action_required":
-                  print("::error::TickerAll broker session requires operator action; other refresh modules will continue. Check admin diagnostics and exact demo credentials.")
+                  sys.exit("TickerAll broker session requires operator action. Check admin diagnostics.")
           if sys.argv[1] == "telegram/assistant-connection":
               print("assistant_enabled:",data.get("assistant_enabled") is True)
               if data.get("state") in ("registered","registration_required","private_destination_or_secret_required","different_webhook","webhook_check_failed","webhook_check_unavailable","registration_failed","registration_unconfirmed"):

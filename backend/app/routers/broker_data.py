@@ -82,8 +82,11 @@ async def refresh():
     if result.get("asset_errors") and runtime.enabled() and feed.symbols() == [learning.symbol()]:
         from app.services import gold_continuity as continuity
         try:
-            sources = await continuity.refresh()
-            alternate = continuity.fallback(result, sources, feed.now())
+            # Re-check freshness at request time. Avoid waiting for another
+            # three-source training cycle when the worker has usable evidence.
+            alternate = continuity.fallback(result, continuity.STATUS, feed.now())
+            if not alternate:
+                alternate = continuity.fallback(result, await continuity.refresh(), feed.now())
             if alternate:
                 result["research_fallback"] = alternate
         except Exception as exc:

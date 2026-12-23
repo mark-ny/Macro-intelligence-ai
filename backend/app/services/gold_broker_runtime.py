@@ -90,7 +90,8 @@ async def refresh_prices(full=True, recovering=False):
                 break
             except feed.FeedError as exc:
                 reason = failure_code(exc)
-                if (attempt or feed.history_remaining() > 12 or reason not in {"partial_history", "late_candle", "transport_error", "service_unavailable"}
+                # HTTP and transport failures already received a retry in get().
+                if (attempt or feed.history_remaining() or reason not in {"partial_history", "late_candle"}
                         or feed.read_retry_remaining() or feed.retry_remaining()):
                     raise RefreshFailure(frame, reason) from None
                 # Allow the just-closed candle to be published. Release the feed lock.
