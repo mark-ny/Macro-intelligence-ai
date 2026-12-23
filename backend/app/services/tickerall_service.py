@@ -361,7 +361,13 @@ def trim_lookback(data, params, retry, at):
 
 async def request_window(symbol,frame,start,end):
     p=await get(path("candles"),{"symbol":symbol,"timeframe":frame,"from":iso(start),"to":iso(end)})
-    rows=normalize(p,symbol,frame,start,end,now())
+    at=now()
+    rows=normalize(p,symbol,frame,start,end,at)
+    if frame in ("M1","M5","M15","M30","H1") and end>=at.replace(minute=0,second=0,microsecond=0):
+        # The raw response has passed identity and OHLC checks. Its current
+        # bar is useful on screen but must never enter the closed-bar store.
+        from app.services import tickerall_stream
+        tickerall_stream.FORMING.observe_hour(symbol,frame,p["candles"],at)
     reason=p.get("stopReason")
     return rows,{"coverage":p["coverage"],"truncated":p["truncated"],"stop_reason":reason if reason in ("floor","deadline","unsupported","error","noReply","undecodable") else "other","count":len(rows),"from":iso(start),"to":iso(end)}
 def preserve_spreads(rows,known):
