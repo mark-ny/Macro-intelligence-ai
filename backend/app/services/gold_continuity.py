@@ -231,11 +231,29 @@ async def repair_once(slot):
         return {"state": "backoff"}
     at = feed.now()
     last = await asyncio.to_thread(native.read, "M5", 1)
-    if not last or not timedelta(minutes=5) <= at-feed.parse(last[-1]["datetime"]) < timedelta(minutes=10):
-        return {"state": "awaiting_native_m5"}
     from app.services import broker_session_calendar as calendar
-    if calendar.status(native.symbol(), at)["state"] in ("reviewed_closed", "review_required"):
+    session = calendar.status(native.symbol(), at)["state"]
+    if session in ("reviewed_closed", "review_required"):
         return {"state": "session_unavailable"}
+    if not last:
+        return {"state": "awaiting_native_m5"}
+    age = at-feed.parse(last[-1]["datetime"])
+    if age < timedelta(minutes=5):
+        return {"state": "awaiting_native_m5"}
+    if age >= timedelta(minutes=10):
+        # Internal gap repair needs a newer candle on the far side. Rebuild
+        # that edge first, without depending on a successful live M5 scan.
+        if session != "reviewed_open" and (at.weekday() >= 5 or not 2 <= at.hour < 20):
+            return {"state": "session_unavailable"}
+        frame = ("M5", "M15", "M5", "H1", "M5", "M15", "M5", "H4")[slot % 8]
+        try:
+            result = await feed.recover_recent_tail(native.symbol(), frame, hours=feed.FRAMES[frame]*6/3600)
+        except feed.FeedError as exc:
+            issue = str(exc)
+            return {"timeframe": frame, "state": "tail_pending",
+                    "issue": issue if issue in TRANSIENT else "native_read_failed"}
+        return {"timeframe": frame, "state": result["state"], "count": result["count"],
+                "issue": result["asset_errors"].get("tickerall")}
     # One bounded request per quarter. Rotate older holes to avoid starving them.
     frames = ("M5", "M15", "M5", "H1", "M15", "H4", "M5", "M30")
     frame = frames[slot % len(frames)]
