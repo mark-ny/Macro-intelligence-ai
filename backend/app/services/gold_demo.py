@@ -14,6 +14,7 @@ from app.services import (broker_session_calendar as calendar, gold_broker_paper
 
 VERSION = "gold-fbs-demo-v1"
 SYMBOL = "XAUUSD"
+MAX_DEMO_LOTS = Decimal("0.10")
 STATUS = {}
 LOCK = asyncio.Lock()
 
@@ -108,7 +109,7 @@ def contract(spec):
     maximum = number(spec["volumeMax"]).quantize(unit)
     if min(volume,step)<=0 or volume>maximum:
         raise Blocked("invalid_volume_range")
-    if volume > Decimal("0.01"):
+    if volume > MAX_DEMO_LOTS:
         raise Blocked("minimum_lot_above_limit")
     if volume % step:
         raise Blocked("volume_step_mismatch")
@@ -359,7 +360,7 @@ async def loop():
 def report():
     if not selected():
         return {"mode":"paper"}
-    result = {"mode":"mt5_demo","state":"checking",**STATUS}
+    result = {"mode":"mt5_demo","state":"checking",**STATUS,"max_lots":float(MAX_DEMO_LOTS)}
     try:
         row = load()
         s = row["state"]

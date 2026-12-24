@@ -76,7 +76,7 @@ async def test_fail_closed(setup,monkeypatch,case):
     if case=="pin":x.config.tickerall_demo_dataset="a"*64
     if case=="symbol":monkeypatch.setattr(demo.paper.learning,"symbol",lambda:"XAUUSDm")
     if case=="risk":x.raw["account"]["equity"]=100
-    if case=="volume":x.spec["volumeMin"]=.1
+    if case=="volume":x.spec["volumeMin"]=.11
     if case=="stale":x.quote["fresh"]=False
     if case=="session":monkeypatch.setattr(demo.calendar,"status",lambda *_:{"state":"reviewed_closed"})
     if case=="daily":x.row["state"].update(day=NOW.date().isoformat(),start=11000,attempts=1)
@@ -95,9 +95,46 @@ def test_lot_precision_and_increment_are_checked_separately(setup):
     spec["volumeStep"]=0.03
     with pytest.raises(demo.Blocked,match="volume_step_mismatch"):
         demo.contract(spec)
-    spec["volumeMin"]=0.1
+    spec.update(volumeMin=0.10000000000000002,volumeStep=0.1)
+    assert float(demo.contract(spec)[0])==0.10
+    spec.update(volumeMin=0.10000001,volumeStep=0.00000001)
     with pytest.raises(demo.Blocked,match="minimum_lot_above_limit"):
         demo.contract(spec)
+
+
+async def test_fbs_minimum_at_cap_uses_existing_risk_checks(setup):
+    x=setup
+    x.spec.update(volumeMin=0.10,volumeStep=0.10,volumeMax=100)
+    assert demo.report()["max_lots"]==0.10
+    assert await demo.tick([])=="waiting_for_signal"
+    # Risk including costs is about $66 against a $50 per-entry budget.
+    assert await demo.tick([x.c])=="minimum_lot_exceeds_risk"
+    x.post.assert_not_awaited()
+    x.raw["account"].update(equity=20000,balance=20000,freeMargin=20000)
+    assert await demo.tick([x.c])=="accepted"
+    x.post.assert_awaited_once()
+    assert x.post.await_args.kwargs["json"]["volume"]==0.10
+    assert 50 < x.row["state"]["active"]["risk_usd"] < 100
+
+
+@pytest.mark.parametrize("case,reason",[
+    ("over_cap","minimum_lot_above_limit"),
+    ("daily_budget","minimum_lot_exceeds_risk"),
+    ("attempts","daily_attempt_limit"),
+    ("real","verified_fbs_demo_required"),
+    ("other_broker","verified_fbs_demo_required"),
+])
+async def test_demo_cap_does_not_override_guards(setup,case,reason):
+    x=setup
+    x.raw["account"].update(equity=20000,balance=20000,freeMargin=20000)
+    x.spec.update(volumeMin=0.10,volumeStep=0.10)
+    if case=="over_cap":x.spec.update(volumeMin=0.11,volumeStep=0.01)
+    if case=="daily_budget":x.row["state"].update(day=NOW.date().isoformat(),start=20400,attempts=1)
+    if case=="attempts":x.row["state"].update(day=NOW.date().isoformat(),start=20000,attempts=3)
+    if case=="real":x.raw["isDemo"]=False
+    if case=="other_broker":x.roster["server"]="Other-Demo"
+    assert await demo.tick([x.c])==reason
+    x.post.assert_not_awaited()
 
 
 async def test_one_demo_ticket_and_confirmed_outcome_only(setup,monkeypatch):

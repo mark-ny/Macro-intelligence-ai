@@ -19,7 +19,7 @@ type Continuity={sources:Record<string,Lane>;ticks:{saved:number;discarded:numbe
 type Learning={continuity?:Continuity;state:string;symbol?:string;counts:Record<string,number>;required_m15:number;rules_tested?:number;forward_required?:number;history:{id:string;observation_date:string;frozen_at:string;historical:Metrics;forward:Metrics|null}[];methodology?:string};
 type Candidate={specialist_score?:number;specialist_votes?:Record<string,{score:number;n:number;mean_known_r:number|null}>;model:string;direction:string;entry:number;stop:number;target:number;rr:number;net_rr?:number;quote_at?:string;reason:string};
 type Radar={market_regime?:string;state:string;bias?:string;as_of?:string|null;candidates:Candidate[];qualified:Candidate[];overlays?:{coverage:number;zones:unknown[];structure:unknown[];targets:unknown[]};higher_timeframes?:Record<string,{kind:string;side:number;date:string;level:number}[]>};
-type Demo={lot_rules?:{volumeMin?:number;volumeStep?:number;volumeMax?:number};mode:"paper"|"mt5_demo";state:string;paused?:boolean;revision?:number;balance?:number;equity?:number;position?:string;closed?:number;examples?:number;last_pnl?:number;checked_at?:string};
+type Demo={max_lots?:number;lot_rules?:{volumeMin?:number;volumeStep?:number;volumeMax?:number};mode:"paper"|"mt5_demo";state:string;paused?:boolean;revision?:number;balance?:number;equity?:number;position?:string;closed?:number;examples?:number;last_pnl?:number;checked_at?:string};
 const demoHints:Record<string,string>={
  investor_login:"TickerAll reports an investor login. Connect the same FBS demo with demo trading rights in TickerAll.",
  permission_denied:"The broker or API key denied demo trading. Check permissions before resuming.",
@@ -117,7 +117,7 @@ export default function GoldLab(){
      <Stat title="Order" value={label(demo.position??"none")} detail={number(demo.closed,0)+" confirmed closes"}/>
      <Stat title="Learning examples" value={number(demo.examples,0)} detail={"Last result in USD · "+number(demo.last_pnl)}/>
     </div>
-    <p className="mt-3 text-xs text-muted">One position · maximum 0.01 lot · 0.5% planned risk · 2% daily entry cutoff · three attempts per UTC day. Pausing stops new entries. Open positions retain their broker stops and targets. No simulated fills.</p>
+    <p className="mt-3 text-xs text-muted">One position · demo cap {demo.max_lots?.toFixed(2) ?? "—"} lots · 0.5% planned risk · 2% daily entry cutoff · three attempts per UTC day. Pausing stops new entries. Open positions retain their broker stops and targets. No simulated fills.</p>
     {demo.lot_rules&&<p className="mt-1 text-xs text-muted">Broker limits · minimum {number(demo.lot_rules.volumeMin,8)} · increment {number(demo.lot_rules.volumeStep,8)} · maximum {number(demo.lot_rules.volumeMax,8)} lots</p>}
     {demo.checked_at&&<p className="mt-1 text-xs text-muted">Last account check · {new Date(demo.checked_at).toLocaleString()}</p>}
  </section>}
