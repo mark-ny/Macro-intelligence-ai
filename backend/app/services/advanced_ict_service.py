@@ -59,7 +59,7 @@ async def refresh_intraday():
     clear_cache()
     return {"rows_written":written,"asset_errors":errors}
 
-def session_windows(bars, now):
+def session_windows(bars, now, asset=None):
     by_stamp = {utc_time(b["datetime"]):b for b in bars if utc_time(b["datetime"])+INTERVAL<=now}
     result = []
     day = now.astimezone(NY).date()
@@ -72,6 +72,24 @@ def session_windows(bars, now):
             selected = [by_stamp[start+i*INTERVAL] for i in range(expected) if start+i*INTERVAL in by_stamp]
             state = "complete" if end<=now and len(selected)==expected else "incomplete"
             entry = {"date":d.isoformat(),"name":name,"state":state,"bars":len(selected),"expected":expected}
+            # Keep the strict evidence gate independent of display explanations.
+            cash_open = datetime(d.year, d.month, d.day, 9, 30, tzinfo=NY).astimezone(timezone.utc)
+            cash_close = cash_open + timedelta(hours=6, minutes=30)
+            regular = [start+i*INTERVAL for i in range(expected)
+                       if d.weekday() < 5 and cash_open <= start+i*INTERVAL < cash_close]
+            if state == "complete":
+                coverage = "complete"
+            elif now < start:
+                coverage = "upcoming"
+            elif asset == "NQ" and not regular and not selected:
+                coverage = "outside_regular_QQQ_hours"
+            elif now < end:
+                coverage = "in_progress"
+            elif asset == "NQ" and regular and len(selected) == len(regular) and all(t in by_stamp for t in regular):
+                coverage = "partial_QQQ_hours"
+            else:
+                coverage = "partial" if selected else "no_bars"
+            entry["coverage"] = coverage
             if state=="complete":
                 entry.update({"open":selected[0]["open"],"close":selected[-1]["close"],"high":max(b["high"] for b in selected),"low":min(b["low"] for b in selected)})
             result.append(entry)
@@ -137,7 +155,7 @@ async def get_advanced(asset):
     rows=db.table("intraday_prices").select("bar_start,open,high,low,close").eq("asset",asset).order("bar_start",desc=True).limit(900).execute().data
     bars=sorted([{"datetime":r["bar_start"],**{k:float(r[k]) for k in ("open","high","low","close")}} for r in rows],key=lambda b:utc_time(b["datetime"]))
     bars=[b for b in bars if utc_time(b["datetime"])+INTERVAL<=now]
-    sessions=session_windows(bars,now)
+    sessions=session_windows(bars,now,asset)
     contiguous=[]
     for bar in bars[-240:]:
         if contiguous and utc_time(bar["datetime"])-utc_time(contiguous[-1]["datetime"])!=INTERVAL:

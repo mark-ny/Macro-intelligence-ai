@@ -1,17 +1,9 @@
-"""Optional in-process scheduler.
+"""Independent opt-ins for the full chain and supplemental price recovery.
 
-IMPORTANT — read this before relying on it: Render's free web service tier
-spins down after 15 minutes with no incoming HTTP request. A sleeping
-process fires no cron jobs at all, in-process or otherwise. So the
-*reliable* trigger for scheduled refreshes is the GitHub Actions workflow
-in .github/workflows/scheduled-refresh.yml, which calls each /*/refresh
-endpoint over HTTP in dependency order — that same traffic is also what
-wakes the service back up and keeps Supabase from pausing.
-
-This in-process scheduler is kept as a defense-in-depth layer for whenever
-the service happens to already be awake, so data still refreshes without
-waiting for the next GitHub Actions tick. Do not depend on it alone.
+GitHub Actions remains the external wake-up and full refresh mechanism.
+The local jobs only run while the backend is awake.
 """
+from datetime import datetime, timedelta, timezone
 import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -72,14 +64,28 @@ async def run_full_refresh_chain() -> None:
             logger.exception("Scheduled refresh step '%s' failed", name)
 
 
-def start_scheduler() -> None:
-    scheduler.add_job(
-        run_full_refresh_chain,
-        CronTrigger(hour="1,13,19", minute=0),
-        id="run_full_refresh_chain",
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
+def start_scheduler(*, full_refresh: bool, price_recovery: bool) -> None:
+    if full_refresh:
+        scheduler.add_job(
+            run_full_refresh_chain,
+            CronTrigger(hour="1,13,19", minute=0),
+            id="run_full_refresh_chain",
+            replace_existing=True,
+            misfire_grace_time=3600,
+        )
+    if price_recovery:
+        from app.services.fast_scan_service import recover_prices
+        scheduler.add_job(
+            recover_prices,
+            CronTrigger(minute="12,21,36,51", timezone=timezone.utc),
+            id="recover_prices",
+            # Check the current slot once after a cold start. Never replay old slots.
+            next_run_time=datetime.now(timezone.utc) + timedelta(seconds=15),
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=120,
+        )
     scheduler.start()
 
 

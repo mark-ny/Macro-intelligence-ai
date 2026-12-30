@@ -32,7 +32,7 @@ jobs:
       - run: pytest -v
 
   frontend-lint-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -53,6 +53,22 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: "placeholder"
           NEXT_PUBLIC_API_URL: "http://localhost:8000"
         run: npm run build
+
+      - name: Check mobile chat and navigation against the local production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://placeholder.supabase.co"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "placeholder"
+          NEXT_PUBLIC_API_URL: "http://localhost:8000"
+          BASE_URL: "http://127.0.0.1:3000"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          "$NODE_PATH/.bin/playwright" install chromium --only-shell
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 20 -fsS "$BASE_URL/settings" -o /dev/null
+          node tests/mobile-chat-smoke.mjs
 
   chart-template-rls:
     runs-on: ubuntu-latest
