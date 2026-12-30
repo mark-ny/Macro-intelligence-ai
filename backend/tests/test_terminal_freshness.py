@@ -34,7 +34,7 @@ def test_bad_interval_does_not_erase_independent_data(monkeypatch):
     monkeypatch.setattr(terminal, "get_supabase", lambda: db)
     query = db.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value
     query.execute.side_effect = [OSError(), SimpleNamespace(data=[row("16:10"),row("16:05")]),
-                                 SimpleNamespace(data=[dict(row("16:00"), low=99)])]
+                                 SimpleNamespace(data=[dict(row("15:45"), low=99)])]
     assert terminal.read_intraday("NQ", 15, NOW) == ([], [])
     assert len(terminal.read_intraday("NQ", 5, NOW)[1]) == 1
     assert terminal.read_intraday("NQ", 15, NOW) == ([], [])
@@ -51,3 +51,12 @@ async def test_watchlist_stream_scoped_to_configured_gold(monkeypatch):
         assert response.headers["cache-control"] == "no-store"
         assert json.loads((await anext(response.body_iterator)).removeprefix("data: ")) == expected
         await response.body_iterator.aclose()
+
+
+def test_radar_uses_only_the_chart_snapshot():
+    bars = terminal.clean([row("15:45"), row("16:00")], NOW)
+    radar = terminal.model_snapshot("XAUUSD", bars, NOW)
+    assert radar["observed_at"] == "2026-12-30T16:00:00+00:00"
+    assert radar["fresh"] and radar["coverage"] == 1
+    empty = terminal.model_snapshot("XAUUSD", [], NOW)
+    assert not empty["fresh"] and not empty["candidates"] and empty["observed_at"] is None

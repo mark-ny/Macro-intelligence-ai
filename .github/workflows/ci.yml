@@ -32,7 +32,7 @@ jobs:
       - run: pytest -v
 
   frontend-lint-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -61,8 +61,9 @@ jobs:
           NEXT_PUBLIC_API_URL: "http://localhost:8000"
           BASE_URL: "http://127.0.0.1:3000"
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
-          npx playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          "$NODE_PATH/.bin/playwright" install chromium --only-shell
           node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 &
           server=$!
           trap 'kill "$server" || true' EXIT

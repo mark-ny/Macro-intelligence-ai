@@ -10,7 +10,7 @@ from app.services.ai_decision_service import get_latest_decision
 from app.services.telegram_alert_service import opportunity
 from app.services.continuous_learning_service import get_learning
 from app.services.data_status_service import get_data_status
-from app.services.intraday_models_service import clean,complete_buckets, get_models
+from app.services.intraday_models_service import clean,complete_buckets, model_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ async def terminal(asset):
     candidate=opportunity(asset,desk,primary,bars[-1]["datetime"] if bars else None,rows,now)
     series={"5m":five,"15m":intra,"1h":complete_buckets(intra,60),"4h":complete_buckets(intra,240),"daily":bars[-500:],"weekly":resample_bars(bars,"1W")[:-1][-120:],"monthly":resample_bars(bars,"1M")[:-1][-90:]}
     try:
-        models = await get_models(asset) if intra else None
+        models = model_snapshot(asset, intra[-480:], now)
     except Exception as exc:
         logger.warning("Terminal radar unavailable (%s)", type(exc).__name__)
         models = None

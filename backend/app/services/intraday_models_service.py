@@ -104,7 +104,12 @@ async def load_intraday(asset,limit=5000):
 
 @ttl_cache(seconds=60)
 async def get_models(asset):
-    bars=await load_intraday(asset,480);now=datetime.now(timezone.utc)
+    bars = await load_intraday(asset, 480)
+    return model_snapshot(asset, bars, datetime.now(timezone.utc))
+
+
+def model_snapshot(asset, bars, now):
+    """Evaluate the same closed bars displayed by the caller."""
     fresh=bool(bars and now-(utc_time(bars[-1]["datetime"])+INTERVAL)<=timedelta(minutes=30))
     return {"asset":asset,"observed_at":(utc_time(bars[-1]["datetime"])+INTERVAL).isoformat() if bars else None,"fresh":fresh,
             "coverage":len(contiguous_tail(bars)),"models":list(MODELS),"candidates":patterns(bars) if fresh else [],

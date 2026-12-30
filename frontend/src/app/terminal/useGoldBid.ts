@@ -10,8 +10,7 @@ const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 export function useGoldBid(enabled: boolean) {
   const [quote, setQuote] = useState<Bid | null>();
   useEffect(() => {
-    if (!enabled) return;
-    let token: string | undefined;
+    let token: string | undefined | null = null;
     let active: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
@@ -26,9 +25,10 @@ export function useGoldBid(enabled: boolean) {
     }
 
     async function connect(access: string, signal: AbortSignal) {
-      const timeout = AbortSignal.timeout(75000);
+
       let delay = 1000;
       try {
+        const timeout = AbortSignal.timeout(75000);
         const response = await fetch(base + "/api/broker-data/admin/stream?gold_only=true", {
           headers: { Authorization: "Bearer " + access },
           cache: "no-store", signal: AbortSignal.any([signal, timeout]),
@@ -65,7 +65,7 @@ export function useGoldBid(enabled: boolean) {
 
     const { data } = createClient().auth.onAuthStateChange((_, session) => {
       if (disposed) return;
-      const next = session?.user.app_metadata?.macro_admin === true ? session.access_token : undefined;
+      const next = enabled && session?.user.app_metadata?.macro_admin === true ? session.access_token : undefined;
       if (next !== token) {
         token = next;
         restart();
