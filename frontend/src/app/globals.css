@@ -143,3 +143,37 @@ button { font-family: inherit; }
  *,*::before,*::after { animation: none !important; transition: none !important; }
  .workspace-enter { opacity: 1; transform: none; }
 }
+
+/* Keep the assistant within the visible area, including when the keyboard pans it. */
+.chat-launcher {
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  right: max(1rem, env(safe-area-inset-right));
+}
+.chat-panel {
+  --chat-gap: max(.5rem, env(safe-area-inset-bottom));
+  --chat-side: max(.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  inset: auto var(--chat-side) calc(100dvh - var(--chat-height, 100dvh) - var(--chat-top, 0px) + var(--chat-gap)) auto;
+  width: min(24rem, 100% - 2 * var(--chat-side));
+  max-width: none;
+  height: 28rem;
+  max-height: calc(var(--chat-height, 100dvh) - var(--chat-gap) - max(.5rem, env(safe-area-inset-top)));
+}
+@media (min-width: 640px) and (min-height: 501px) {
+  .chat-panel { --chat-side: 1.5rem; --chat-gap: clamp(.5rem, calc(var(--chat-height, 100dvh) - 18rem), 5rem); }
+  .chat-launcher { right: 1.5rem; }
+}
+@media (max-width: 639px), (max-height: 500px) {
+  .chat-panel[open] + .chat-launcher { visibility: hidden; }
+  .chat-panel input { font-size: 1rem; }
+}
+.assistant-expanded {
+  top: var(--chat-top, 0px);
+  height: var(--chat-height, 100dvh);
+  padding-bottom: max(.75rem, env(safe-area-inset-bottom));
+}
+@media (max-width: 767px) {
+  .assistant-page :is(button, select) { min-height: 44px; min-width: 44px; }
+  .assistant-page :is(input:not([type="checkbox"]), textarea, select) { font-size: 1rem; }
+  .assistant-page #voice-conversation label { min-width: 0; max-width: 100%; }
+  .assistant-page #voice-conversation select { min-width: 0; }
+}

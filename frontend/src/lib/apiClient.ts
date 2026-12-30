@@ -71,7 +71,7 @@ export interface IntelligenceICT {
   liquidity:{side:string;level:number;date:string;distance_pct:number}[];
   daily_patterns:Record<string,Record<string,string|number>[]>;
   intraday_patterns:Record<string,Record<string,string|number>[]>;
-  sessions:{date:string;name:string;state:string;bars:number;expected:number;high?:number;low?:number}[];
+  sessions:{date:string;name:string;state:string;coverage?:string;bars:number;expected:number;high?:number;low?:number}[];
   power_of_three:{date:string;pattern:string}[];
   methodology:string;
 }
@@ -121,7 +121,7 @@ export interface IctWorkspace {
  opening:{opens:{period:string;open:number;as_of:string;return_pct:number}[];gaps:{kind:string;date:string;low:number;high:number;mid:number}[];methodology?:string};
  smt:{peer:string;state:string;as_of:string|null;events:{date:string;direction:string;breaking_instrument:string;kind:string}[];methodology?:string};
  setup:{score:number;grade:string;eligible:boolean;direction:string;checks:Record<string,boolean>;invalidation:number|null};
- sessions:{date:string;name:string;state:string;bars:number;expected:number}[];power_of_three:{date:string;pattern:string}[];
+ sessions:{date:string;name:string;state:string;coverage?:string;bars:number;expected:number}[];power_of_three:{date:string;pattern:string}[];
 }
 export interface DeskReport {
  latest:{observation_date:string;generated_at:string;report:{asset:string;primary_bias:string;bias:string;setup_grade:string;setup_score:number;mode:string;
@@ -187,7 +187,7 @@ export const api = {
  intradayLearning:(asset:string)=>apiGet<IntradayLearning>(`/api/lab/intraday-learning?asset=${asset}`,120),
  fastScanStatus:()=>apiGet<FastScanStatus>("/api/intelligence/fast-scan/status",60),
 
- terminal:(asset:string)=>apiGet<InstitutionalTerminal>(`/api/intelligence/terminal?asset=${asset}`,60),
+ terminal:(asset:string)=>apiGet<InstitutionalTerminal>(`/api/intelligence/terminal?asset=${asset}`,0),
  continuousLearning:(asset:string)=>apiGet<ContinuousLearning>(`/api/lab/continuous-learning?asset=${asset}`,120),
 
   academy:(asset:string)=>apiGet<AcademyReport>(`/api/lab/academy?asset=${encodeURIComponent(asset)}`,300),

@@ -19,6 +19,9 @@ jobs:
         run: |
           set -eu
           test "${#REFRESH_TOKEN}" -ge 32
+          # Only retry the read-only warm-up. A POST can already have taken a slot.
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 25 --retry 2 --retry-all-errors --retry-delay 3 "https://macro-intelligence-ai-backend.onrender.com/api/health" -o health.json
+          python -c 'import json; assert json.load(open("health.json")).get("status") == "ok"'
           curl --fail --silent --show-error --connect-timeout 15 --max-time 180 -X POST "https://macro-intelligence-ai-backend.onrender.com/api/intelligence/fast-scan/refresh" -H "X-Refresh-Token: $REFRESH_TOKEN" -o response.json
           python - <<'PY'
           import json

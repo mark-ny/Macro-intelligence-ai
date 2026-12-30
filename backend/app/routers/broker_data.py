@@ -63,11 +63,17 @@ async def recent(symbol:str=Query(min_length=1,max_length=80),timeframe:Frame="M
 
 # Bounded authenticated SSE; reconnect requires a fresh admin session.
 @router.get("/admin/stream",dependencies=[Depends(verify_admin)])
-async def quote_stream(request:Request):
+async def quote_stream(request:Request, gold_only:bool=False):
     async def events():
         for _ in range(30):
             if await request.is_disconnected():break
-            yield "data: "+json.dumps(stream.snapshot(),allow_nan=False)+"\n\n"
+            snapshot = stream.snapshot()
+            if gold_only:
+                # The watchlist needs only the configured gold bid, never account
+                # information, a guessed symbol, or the full forming-candle set.
+                quote = snapshot["quotes"].get(get_settings().tickerall_gold_symbol.strip())
+                snapshot = {"gold": {key: quote[key] for key in ("bid","timestamp","fresh")} if quote else None}
+            yield "data: "+json.dumps(snapshot,allow_nan=False)+"\n\n"
             await asyncio.sleep(2)
     return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
 

@@ -134,7 +134,7 @@ function LiquidityCard({ title, rows }: { title: string; rows: [string, OpenFloa
           >
             <span className="text-muted">{label}</span>
             {level === "Data unavailable" ? (
-              <span className="text-xs text-muted">Data unavailable</span>
+              <span className="text-xs text-muted">{label.endsWith("Shift") ? "No confirmed shift in available quarters" : "Price history unavailable"}</span>
             ) : (
               <span className="flex items-center gap-2">
                 <span className={`font-mono text-xs tabular ${level.sweep_status === "SWEPT" ? "text-muted line-through" : "text-ink"}`}>

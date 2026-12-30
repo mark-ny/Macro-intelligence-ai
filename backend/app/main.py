@@ -43,8 +43,9 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if settings.enable_internal_scheduler:
-        start_scheduler()
+    recovery = bool(settings.fast_scan_enabled and settings.twelvedata_api_key)
+    if settings.enable_internal_scheduler or recovery:
+        start_scheduler(full_refresh=settings.enable_internal_scheduler, price_recovery=recovery)
     tickerall_service.start_recovery()
     tickerall_stream.start()
     gold_broker_runtime.start()
@@ -56,7 +57,7 @@ async def lifespan(app: FastAPI):
         await gold_broker_runtime.stop()
         await tickerall_stream.stop()
         await tickerall_service.stop_recovery()
-        if settings.enable_internal_scheduler:
+        if settings.enable_internal_scheduler or recovery:
             shutdown_scheduler()
 
 

@@ -9,12 +9,14 @@ from app.cache import ttl_cache
 NY=ZoneInfo("America/New_York")
 MODELS=("turtle_soup","silver_bullet","judas_swing","ote","mentorship_2022","market_maker_reversal")
 
-def clean(rows,now):
+def clean(rows,now,*,minutes=15):
+    if minutes not in (5, 15):raise ValueError("Invalid interval")
+    interval=timedelta(minutes=minutes)
     by={}
     for row in rows:
         t=utc_time(row.get("bar_start",row.get("datetime")))
-        if t+INTERVAL>now:continue
-        if t.minute%15 or t.second or t.microsecond:raise ValueError("Unaligned bar")
+        if t+interval>now:continue
+        if t.minute%minutes or t.second or t.microsecond:raise ValueError("Unaligned bar")
         b={"datetime":t.isoformat(),**{k:float(row[k]) for k in ("open","high","low","close")}}
         if not all(isfinite(b[k]) and b[k]>0 for k in ("open","high","low","close")) or not b["low"]<=min(b["open"],b["close"])<=max(b["open"],b["close"])<=b["high"]:raise ValueError("Invalid OHLC")
         if t in by and by[t]!=b:raise ValueError("Conflicting bar")
