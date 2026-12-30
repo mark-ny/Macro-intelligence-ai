@@ -1,4 +1,5 @@
 """Version 2: fixed-session directional forecast evaluation (not executed trades)."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from app.cache import clear_cache, ttl_cache
@@ -37,29 +38,40 @@ def grade_decision(bars: list[dict], decided_at: datetime, decision: str,
             "evaluation_version": EVALUATION_VERSION}
 
 
-async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS) -> dict:
-    supabase = get_supabase()
-    now = datetime.now(timezone.utc)
-    cutoff = (now - timedelta(days=horizon_days)).isoformat()
-    # Regrade legacy forecasts under v2, preserving original outcomes.
+def _load_ungraded(supabase, cutoff):
+    """Page through version-specific outcomes once, instead of one read per forecast."""
+    graded = set()
+    offset = 0
+    while True:
+        batch = (supabase.table("historical_outcomes").select("decision_id")
+                 .eq("evaluation_version", EVALUATION_VERSION).order("decision_id")
+                 .range(offset, offset + 499).execute().data)
+        graded.update(row["decision_id"] for row in batch)
+        if len(batch) < 500:
+            break
+        offset += 500
+
     pending = []
     offset = 0
     while True:
         batch = (supabase.table("ai_decisions").select("id,asset,decision,created_at")
                  .lte("created_at", cutoff).order("created_at").order("id")
                  .range(offset, offset + 499).execute().data)
-        pending.extend(batch)
+        pending.extend(row for row in batch if row["id"] not in graded)
         if len(batch) < 500:
-            break
+            return pending
         offset += 500
+
+
+async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS) -> dict:
+    supabase = get_supabase()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=horizon_days)).isoformat()
+    # Blocking history reads must not stall the live quote stream.
+    pending = await asyncio.to_thread(_load_ungraded, supabase, cutoff)
     bars_by_asset = {}
     evaluated = 0
     for row in pending:
-        existing = (supabase.table("historical_outcomes").select("id")
-                    .eq("decision_id", row["id"]).eq("evaluation_version", EVALUATION_VERSION)
-                    .limit(1).execute().data)
-        if existing:
-            continue
         asset = row["asset"]
         if asset not in bars_by_asset:
             bars_by_asset[asset] = await get_stored_bars(asset)
@@ -71,10 +83,11 @@ async def evaluate_pending_decisions(horizon_days: int = EVALUATION_HORIZON_DAYS
         grade = grade_decision(bars, decided_at, row["decision"], horizon_days, now)
         if grade is None:
             continue
-        supabase.table("historical_outcomes").upsert(
+        await asyncio.to_thread(supabase.table("historical_outcomes").upsert(
             {"decision_id": row["id"], "asset": asset, **grade},
-            on_conflict="decision_id,evaluation_version", ignore_duplicates=True).execute()
-        supabase.table("ai_decisions").update({"outcome_evaluated": True}).eq("id", row["id"]).execute()
+            on_conflict="decision_id,evaluation_version", ignore_duplicates=True).execute)
+        await asyncio.to_thread(supabase.table("ai_decisions").update(
+            {"outcome_evaluated": True}).eq("id", row["id"]).execute)
         evaluated += 1
     if evaluated:
         clear_cache()
